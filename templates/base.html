@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}MailStream Logistics{% endblock %}</title>
+  {# The tab's icon, drawn inline: a yellow envelope on slate, a green tick
+     for a mail gone. #}
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23334155'/%3E%3Cstop offset='1' stop-color='%230f172a'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='url%28%23g%29'/%3E%3Crect x='11' y='19' width='42' height='28' rx='5' fill='%23facc15'/%3E%3Cpath d='M13 22l19 13 19-13' fill='none' stroke='%230f172a' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='50' cy='17' r='8' fill='%234a9e74' stroke='%230f172a' stroke-width='3'/%3E%3Cpath d='M46.5 17.2l2.4 2.4 4.4-4.6' fill='none' stroke='%23fff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="{{ asset('css/style.css') }}">
+  <script src="{{ asset('js/htmx.min.js') }}" defer></script>
+  <script src="{{ asset('js/tagbox.js') }}" defer></script>
+</head>
+<body class="{% block bodyclass %}{% endblock %}">
+  {# The navigation is a narrow rail of icons down the left, each named in its
+     tooltip. The fan mark is cut from the Acme logo and centred on its hub
+     so it turns about the hub; it is a mask over a colour, since the artwork
+     is black and no filter can colour black. Settings sits at the foot, apart
+     from the everyday pages. #}
+  <aside class="sidebar" aria-label="Main navigation">
+    <div class="sidebar-top">
+      <a class="brand brand-fan-only" href="{{ url_for('queue') }}"
+         aria-label="MailStream Logistics — queue" title="MailStream Logistics">
+        <span class="brand-fan" aria-hidden="true"></span>
+      </a>
+      <nav class="sidenav">
+        <a href="{{ url_for('queue') }}" class="nav-item {{ 'active' if request.endpoint == 'queue' }}"
+           title="Dispatch Queue" aria-label="Dispatch Queue" {{ 'aria-current=page' if request.endpoint == 'queue' }}>
+          <svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg></a>
+        <a href="{{ url_for('customers') }}" class="nav-item {{ 'active' if request.endpoint == 'customers' }}"
+           title="Customers" aria-label="Customers" {{ 'aria-current=page' if request.endpoint == 'customers' }}>
+          <svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></a>
+        <a href="{{ url_for('log') }}" class="nav-item {{ 'active' if request.endpoint == 'log' }}"
+           title="Mail Log" aria-label="Mail Log" {{ 'aria-current=page' if request.endpoint == 'log' }}>
+          <svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 5L2 7"/></svg></a>
+      </nav>
+    </div>
+    <nav class="sidenav sidenav-foot">
+        {% if current_user %}
+        {# Who is signed in, above Settings. The card opens on click and says
+           who, with the way to Gatepass's app chooser and out. #}
+        <div class="usermenu" id="usermenu">
+          <button type="button" class="user-avatar" aria-haspopup="true" aria-expanded="false"
+                  aria-controls="usermenu-card" title="{{ current_user.name or current_user.email }}"
+                  onclick="userMenu(this)">{{ user_initials }}</button>
+          <div class="usermenu-card" id="usermenu-card" role="menu" hidden>
+            <div class="usermenu-head">
+              <span class="user-avatar is-large" aria-hidden="true">{{ user_initials }}</span>
+              <span class="usermenu-who">
+                <strong>{{ current_user.name or 'Signed in' }}</strong>
+                {% if current_user.email %}<span>{{ current_user.email }}</span>{% endif %}
+              </span>
+            </div>
+            <a class="usermenu-item" role="menuitem" href="{{ gatepass_chooser }}">
+              <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor"
+                   stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/>
+                <rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+              Switch application</a>
+            <a class="usermenu-item" role="menuitem" href="{{ url_for('helper_page') }}">
+              <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor"
+                   stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/>
+                <path d="m22 7-10 5L2 7"/></svg>
+              Set up Outlook on this PC</a>
+            <form method="post" action="{{ url_for('sso_sign_out') }}" class="usermenu-form">
+              <button type="submit" class="usermenu-item is-logout" role="menuitem">
+                <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor"
+                     stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
+                  <path d="M16 17l5-5-5-5M21 12H9"/></svg>
+                Logout</button>
+            </form>
+          </div>
+        </div>
+        <script>
+          /* The card is fixed to the window, not the sidebar: the sidebar
+             scrolls its own contents, and would clip a card that stood out of
+             it. Placed beside the avatar each time it opens — or under it,
+             when the sidebar runs along the top on a narrow screen. */
+          function userMenu(button) {
+            var card = document.getElementById('usermenu-card');
+            var open = card.hidden;
+            card.hidden = !open;
+            button.setAttribute('aria-expanded', String(open));
+            if (!open) return;
+            var at = button.getBoundingClientRect();
+            var wide = at.right + 12 + card.offsetWidth <= window.innerWidth;
+            card.style.left = (wide ? at.right + 12 : Math.max(8, at.right - card.offsetWidth)) + 'px';
+            if (wide) { card.style.top = ''; card.style.bottom = Math.max(8, window.innerHeight - at.bottom) + 'px'; }
+            else { card.style.bottom = ''; card.style.top = (at.bottom + 8) + 'px'; }
+            card.querySelector('.usermenu-item').focus();
+          }
+          document.addEventListener('click', function (e) {
+            var menu = document.getElementById('usermenu');
+            if (menu && !menu.contains(e.target)) {
+              document.getElementById('usermenu-card').hidden = true;
+              menu.querySelector('.user-avatar').setAttribute('aria-expanded', 'false');
+            }
+          });
+          document.addEventListener('keydown', function (e) {
+            var card = document.getElementById('usermenu-card');
+            if (e.key === 'Escape' && card && !card.hidden) {
+              card.hidden = true;
+              var avatar = document.querySelector('#usermenu .user-avatar');
+              avatar.setAttribute('aria-expanded', 'false');
+              avatar.focus();
+            }
+          });
+        </script>
+        {% endif %}
+        <a href="{{ url_for('settings') }}" class="nav-item {{ 'active' if request.endpoint == 'settings' }}"
+           title="Settings" aria-label="Settings" {{ 'aria-current=page' if request.endpoint == 'settings' }}>
+          <svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></a>
+    </nav>
+  </aside>
+
+  <div class="workspace">
+  <main class="container">
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        <ul class="flashes">
+          {% for category, message in messages %}
+            <li class="{{ category }}">{{ message }}</li>
+          {% endfor %}
+        </ul>
+      {% endif %}
+    {% endwith %}
+    {% block content %}{% endblock %}
+  </main>
+  {# A bar pinned to the foot of the window, outside the scrolling area, for
+     the one line that must be true wherever the page has been scrolled to:
+     whether anything can actually leave the building. #}
+  {% block footerbar %}{% endblock %}
+  </div>
+  <script>
+    // The full-screen queue is a fixed frame: only the list and the mail
+    // scroll. The CSS stops anything moving it; this puts it straight back if
+    // a browser that ignores overflow: clip lets a jump-to-field move it.
+    (function () {
+      if (!document.body.classList.contains('app-full')) return;
+      var wide = window.matchMedia('(min-width: 961px)');
+      var frame = [document.scrollingElement, document.body,
+                   document.querySelector('.workspace'), document.querySelector('main.container'),
+                   document.querySelector('.console'), document.querySelector('.panes')];
+      document.addEventListener('scroll', function (e) {
+        var el = e.target === document ? document.scrollingElement : e.target;
+        if (!wide.matches || frame.indexOf(el) < 0) return;
+        if (el.scrollTop || el.scrollLeft) { el.scrollTop = 0; el.scrollLeft = 0; }
+      }, true);
+    })();
+    // The fan turns faster while pointed at, and eases back. Its speed is the
+    // running animation's playback rate, so the angle carries on from where it
+    // is instead of jumping, as changing the duration in CSS would make it.
+    (function () {
+      var link = document.querySelector('.brand-fan-only');
+      var fan = link && link.querySelector('.brand-fan');
+      if (!fan || !fan.getAnimations) return;
+      var setRate = function (rate) {
+        // The spin only: the colour cycle keeps its own timing.
+        fan.getAnimations().forEach(function (a) {
+          if (a.animationName === 'spin-smooth') a.playbackRate = rate;
+        });
+      };
+      link.addEventListener('mouseenter', function () { setRate(2); });
+      link.addEventListener('mouseleave', function () { setRate(1); });
+    })();
+  </script>
+</body>
+</html>

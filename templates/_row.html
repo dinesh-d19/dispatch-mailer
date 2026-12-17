@@ -1,0 +1,187 @@
+{# One dispatch in the queue.
+
+   Returned on its own by every inline edit so htmx can swap just this row
+   back in — typing into row 40 must not scroll row 1 into view.
+
+   Every cell sits in the grid defined by .queue-shell, so the column a value
+   is under is the same in every row and the eye can run straight down it. #}
+{% set d = r.row %}
+{% set reading = r.ocr_state == 'pending' %}
+{% set held = r.hold_reasons and d.status not in ('sent', 'cancelled') and not reading %}
+<div class="qrow {% if reading %}is-reading
+     {% elif d.status == 'sent' %}is-sent
+     {% elif d.status == 'cancelled' %}is-cancelled
+     {% elif d.status == 'failed' %}is-failed
+     {% elif r.sendable %}is-ready{% else %}is-held{% endif %}"
+     id="row-{{ r.id }}"
+     {% if reading %}
+       {# Replaces itself when its own scan lands, so the ones already read
+          stay usable while the rest of the batch is still being worked through. #}
+       hx-get="{{ url_for('row', dispatch_id=r.id) }}"
+       hx-trigger="load delay:4s" hx-target="#row-{{ r.id }}" hx-swap="outerHTML"
+     {% endif %}>
+
+  <div class="tick">
+    <input type="checkbox" name="dispatch_id" value="{{ r.id }}" form="send-form"
+           class="rowtick" {{ 'checked' if r.sendable }} {{ 'disabled' if not r.sendable }}
+           onchange="queueCount()"
+           aria-label="Send invoice {{ d.invoice_no or r.id }}">
+  </div>
+
+  <div class="c-main">
+    <div class="c-inv">
+      <a href="{{ url_for('queue', open=r.id, status='all') }}">{{ d.invoice_no or 'no invoice number' }}</a>
+      {% if saved %}<span class="saved-flash">saved</span>{% endif %}
+      {% if error %}<span class="err-flash">{{ error }}</span>{% endif %}
+    </div>
+    <div class="c-cust">
+      {{ d.customer_book_name or d.customer_name or ('—' if not reading else '') }}
+    </div>
+    <div class="c-sub">
+      {% if d.status == 'sent' %}sent {{ stamp_out(d.sent_at) }}
+      {% elif d.status == 'cancelled' %}<span class="cancelled-note">cancelled — remove it, or upload again</span>
+      {% else %}invoice {{ r.invoice_date or 'date not read' }}{% endif %}
+      {% if d.customer_email %} · {{ d.customer_email }}{% endif %}
+      {% if r.ocr_state == 'done' %} · <span class="wb-note">read from the scan</span>
+      {% elif r.from_waybill %} · <span class="wb-note">from waybill</span>{% endif %}
+      {% if r.mail_edited %} · <span class="edited-note">mail edited</span>{% endif %}
+    </div>
+  </div>
+
+  <div class="chips">
+    {% if r.fan_count or r.spare_counts %}
+      {% if r.fan_count %}<span class="chip fan">{{ plural(r.fan_count, 'fan') }}</span>{% endif %}
+      {% for cat, n in r.spare_counts.items() %}
+        <span class="chip">{{ plural(n, CATEGORY_LABELS[cat].lower(), CATEGORY_PLURALS[cat]) }}</span>
+      {% endfor %}
+    {% elif r.uncategorised_count %}
+      {# The counts are per category, so a row whose every line is still
+         uncategorised counted nothing and reported "no items read" — directly
+         contradicting the hold underneath it naming those very items. #}
+      <span class="chip unknown">{{ plural(r.uncategorised_count, 'item') }}, no category yet</span>
+    {% else %}
+      <span class="chip none">no items read</span>
+    {% endif %}
+    {% if r.weight_kg or r.box_count %}
+      <span class="chip wb" title="From the courier waybill">
+        {% if r.box_count %}{{ plural(r.box_count, 'box', 'boxes') }}{% endif %}
+        {%- if r.weight_kg %}{{ ' · ' if r.box_count }}{{ r.weight_kg }} kg{% endif %}
+      </span>
+    {% endif %}
+  </div>
+
+  <div class="c-money">
+    {% if r.invoice_total %}
+      <div class="amt">{{ r.invoice_total }}</div>
+      {% if r.courier_charge %}
+        <div class="cour">+ {{ r.courier_charge }} courier{{ ' (as quoted)' if r.freight_as_stated }}</div>
+      {% endif %}
+    {% else %}
+      <div class="unread">total not read</div>
+    {% endif %}
+  </div>
+
+  {% if d.status in ('sent', 'cancelled') %}
+    <div class="c-lr c-sub">
+      {% if r.courier_name %}<div class="courier">{{ r.courier_name }}</div>{% endif %}
+      {{ d.lr_number or '—' }}
+    </div>
+    <div class="c-date c-sub">{{ r.dispatch_date or '—' }}</div>
+  {% else %}
+    <div class="c-lr">
+      {% if r.courier_name %}
+        <div class="courier" title="Read off the courier's own document">{{ r.courier_name }}</div>
+      {% endif %}
+      <input type="text" name="lr_number"
+             value="{{ d.lr_number or r.lr_guess }}" aria-label="LR number"
+             class="{{ '' if d.lr_number else ('guessed' if r.lr_guess_trusted else 'wanted') }}"
+             placeholder="LR number"
+             hx-post="{{ url_for('save_field', dispatch_id=r.id) }}"
+             hx-trigger="change" hx-include="closest .qrow"
+             hx-target="#row-{{ r.id }}" hx-swap="outerHTML">
+    </div>
+    <div class="c-date">
+      <input type="date" name="dispatch_date" value="{{ d.dispatch_date }}"
+             class="{{ 'wanted' if not d.dispatch_date }}" aria-label="Dispatch date"
+             hx-post="{{ url_for('save_field', dispatch_id=r.id) }}"
+             hx-trigger="change" hx-include="closest .qrow"
+             hx-target="#row-{{ r.id }}" hx-swap="outerHTML">
+    </div>
+  {% endif %}
+
+  <div class="docs">
+    {# The invoice copy is always attached — the question is only whether it is
+       the signed scan or the billing-software fallback. #}
+    <label class="doc {{ 'sys' if r.using_system_copy else 'has' }}"
+           title="{{ 'No signed scan filed, so the billing-software PDF is attached. Click to add the scan.'
+                     if r.using_system_copy else 'Signed scan attached. Click to replace.' }}">
+      <span class="dot"></span>
+      <span>{{ 'system copy' if r.using_system_copy else 'scan' }}</span>
+      {% if d.status not in ('sent', 'cancelled') %}
+        <input type="file" name="file" accept=".pdf,.jpg,.jpeg,.png"
+               hx-post="{{ url_for('attach', dispatch_id=r.id) }}?kind=scan"
+               hx-encoding="multipart/form-data" hx-trigger="change"
+               hx-target="#row-{{ r.id }}" hx-swap="outerHTML">
+      {% endif %}
+    </label>
+
+    <label class="doc {{ 'has' if r.has_lr_copy else 'miss' }}"
+           title="{{ 'The courier docket is inside the scanned bundle already. Click to attach a separate LR copy.'
+                     if r.lr_in_bundle else
+                     ('This courier sends no docket — the LR number is written on the invoice, which is attached. Click to add one anyway.'
+                     if r.lr_on_invoice else
+                     ('LR copy attached. Click to replace.' if r.has_lr_copy else 'Attach the LR copy')) }}">
+      <span class="dot"></span>
+      <span>{% if r.lr_in_bundle %}LR in bundle
+            {%- elif r.lr_on_invoice %}LR on invoice
+            {%- else %}LR copy{% endif %}</span>
+      {% if d.status not in ('sent', 'cancelled') %}
+        <input type="file" name="file" accept=".pdf,.jpg,.jpeg,.png"
+               hx-post="{{ url_for('attach', dispatch_id=r.id) }}?kind=lr"
+               hx-encoding="multipart/form-data" hx-trigger="change"
+               hx-target="#row-{{ r.id }}" hx-swap="outerHTML">
+      {% endif %}
+    </label>
+  </div>
+
+  {# It says what it does. The action used to be a bare "×", which everywhere
+     else on the web means "dismiss from the list" — three dispatches went in
+     five seconds. It now removes the row outright rather than parking it in a
+     cancelled state that kept hold of the invoice number: the number is freed
+     and the same PDF can be uploaded again. #}
+  <div class="c-more">
+    {% if d.status != 'sent' %}
+      {# The parser keeps learning, and until this existed none of it reached a
+         row already in the queue. #}
+      <button type="button" class="rowact reread"
+              hx-post="{{ url_for('reread', dispatch_id=r.id) }}"
+              hx-target="#row-{{ r.id }}" hx-swap="outerHTML"
+              title="Read the documents again with the current parser">Re-read</button>
+      <button type="button" class="rowact"
+              hx-post="{{ url_for('remove', dispatch_id=r.id) }}"
+              hx-target="#row-{{ r.id }}" hx-swap="outerHTML"
+              hx-confirm="Remove {{ d.invoice_no or 'this invoice' }} from the queue?
+
+It is deleted, not kept. Upload the PDF again if you want it back.">Remove</button>
+    {% else %}
+      <a class="rowact" href="{{ url_for('queue', open=r.id, status='all') }}">Open</a>
+    {% endif %}
+  </div>
+
+  {% if r.parse_notes and not reading %}
+    <ul class="notes">
+      {% for note in r.parse_notes %}<li>{{ note }}</li>{% endfor %}
+    </ul>
+  {% endif %}
+
+  {% if reading %}
+    <div class="reading">
+      <span class="spinner"></span>
+      Reading the scan — the invoice number, date, total and items will appear here.
+    </div>
+  {% elif held %}
+    <ul class="holds">
+      {% include "_holdfix.html" %}
+    </ul>
+  {% endif %}
+</div>

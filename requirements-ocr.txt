@@ -1,0 +1,8 @@
+# Reading scanned invoices. Optional: without these (and poppler-utils' pdftoppm)
+# a scan is uploaded as usual and its details are typed in instead.
+#
+# rapidocr_onnxruntime stops at Python 3.12. From 3.13 its successor, rapidocr,
+# is used instead (parsing/scan_reader.py adapts its results to the same shape).
+rapidocr-onnxruntime==1.4.4; python_version < "3.13"
+rapidocr==3.9.2; python_version >= "3.13"
+onnxruntime==1.30.0; python_version >= "3.13"

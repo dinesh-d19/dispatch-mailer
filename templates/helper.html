@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}MailStream Logistics - Outlook helper{% endblock %}
+{% block content %}
+{# Once per office PC: what makes Open in Outlook open classic Outlook directly,
+   table and files included. #}
+<div class="helper-page">
+  <nav class="crumb" aria-label="Breadcrumb"><a href="{{ url_for('queue') }}">MailStream Logistics</a><span aria-hidden="true">›</span><span aria-current="page">Outlook helper</span></nav>
+  <h1>Open in Outlook — set up this PC</h1>
+  <p class="helper-lead">A small helper lets <strong>Open in Outlook</strong> open classic Outlook's
+    new-message window directly — the formatted table, the invoice and every file attached,
+    nothing downloaded. It is installed once per Windows PC, for your Windows account only,
+    and needs no administrator.</p>
+  <ol class="helper-steps">
+    <li><a class="btn btn-go" href="{{ url_for('helper_installer') }}">Download the installer</a>
+      <span class="hint">“Install MailStream helper.cmd”</span></li>
+    <li>Open it from your downloads. Windows may warn that it does not know the file:
+      click <strong>More info</strong>, then <strong>Run anyway</strong>. A window says
+      <em>MailStream helper installed</em> — press any key to close it.</li>
+    <li>Back here, click <strong>Open in Outlook</strong> on a mail. The browser asks to open
+      MailStream: tick <strong>Always allow</strong> and click <strong>Open</strong>.</li>
+  </ol>
+  <p class="hint">Classic Outlook is needed — the new Outlook cannot be opened by another
+    program. The helper only takes links from this office's own server, and only opens a
+    mail: nothing is sent until you press Send in Outlook.</p>
+</div>
+{% endblock %}

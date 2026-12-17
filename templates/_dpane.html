@@ -1,0 +1,765 @@
+{# The dispatch in hand: what was read, what is missing, what will be sent.
+
+   Three cards in the order the decision is actually made. The readout is
+   first because everything below it depends on whether the machine read the
+   documents right; the gaps are next because nothing goes until they are
+   closed; the mail is last because it is the thing being approved. #}
+{% set reading = r.ocr_state == 'pending' %}
+{% set held = r.hold_reasons and d.status not in ('sent', 'cancelled') and not reading %}
+{% set courier = r.courier_name or d.courier_guess or '' %}
+{% set initials = (courier.split() | map('first') | join | upper)[:2] if courier else '··' %}
+{% set failed = r.ocr_state == 'failed' %}
+{% set sending = is_sending(r.id) %}
+{# Every box a hold points at is marked where it is typed in — amber, with a
+   badge saying why — instead of a second copy of it in a card of its own.
+   The banner above the mail counts them and jumps to each. #}
+{% set miss = missing_fields(r.hold_reasons) if held else {} %}
+{% set edit_miss = miss | select('in', ['customer_name', 'invoice_no', 'invoice_date', 'invoice_total',
+                                        'dispatch_date', 'lr_number', 'courier_name', 'box_count']) | list %}
+{# The tax invoice and the courier's document in this PDF disagree, and nobody
+   has confirmed them yet (16 Oct 2026). #}
+{% set mm = doc_mismatch(d) if d.status != 'sent' else {} %}
+{% set unverified = '<span class="unverified-lr" title="Read off a courier document whose invoice number is not this invoice\'s">⚠️ Unverified LR</span>' if mm.invoice else '' %}
+{% macro mark(miss, key) %}{% if key in miss %} class="is-missing" data-missing="{{ key }}"{% endif %}{% endmacro %}
+{% macro badge(miss, key) %}{% if key in miss %}<span class="miss-badge">{{ miss[key] }}</span>{% endif %}{% endmacro %}
+{# While reading, the pane redraws itself the moment its entry in the list
+   reports the scan read — no refresh, and no second poll of its own. #}
+<section class="pane" id="detail-pane" data-dispatch-id="{{ r.id }}"
+         {% if reading or sending %}
+           hx-get="{{ url_for('pane', dispatch_id=r.id, status=status, q=search or None) }}"
+           hx-trigger="dispatch-read-{{ r.id }} from:body, every 15s" hx-swap="outerHTML"
+         {% endif %}>
+  <div class="dpane">
+
+    <div class="dcard dpane-top">
+    <div id="pane-top">
+    {% if mm %}
+      {# The tax invoice's own fields stand; the courier slip's are marked
+         unverified; nothing can be sent until somebody has looked. #}
+      <div class="mismatch-banner" role="alert">
+        <div class="mismatch-text">
+          <strong>⚠️ Document Mismatch Warning:</strong>
+          The attached Tax Invoice
+          (<b>{{ (mm.invoice or [d.invoice_no])[0] }}</b>{% if mm.customer or d.customer_name %} - {{ (mm.customer or [r.row.customer_book_name or d.customer_name])[0] }}{% endif %})
+          does not match the Courier LR Copy
+          (<b>{{ mm.invoice[1] if mm.invoice else 'same invoice number' }}</b>{% if mm.customer %} - {{ mm.customer[1] }}{% endif %}).
+          Please review and split or correct the documents before sending.
+        </div>
+        <div class="mismatch-acts">
+          <button type="button" class="btn btn-small mismatch-ok"
+                  hx-post="{{ url_for('documents_ok', dispatch_id=r.id, next='pane', status=status, q=search or None) }}"
+                  hx-target="#detail-pane" hx-swap="outerHTML"
+                  hx-confirm="The invoice and the courier's LR copy belong together, and this mail may go with them?">
+            I've checked — they belong together</button>
+          <span class="hint">or replace the LR copy below, or Remove this dispatch and upload the right documents.</span>
+        </div>
+      </div>
+    {% endif %}
+    <div class="dpane-head">
+      <span class="avatar">{{ initials }}</span>
+      <span class="dpane-who">
+        <div class="dpane-name">{{ r.row.customer_book_name or d.customer_name or 'no customer yet' }}</div>
+        <div class="dpane-mail">
+          {{ r.row.customer_email or 'no email address on file' }}
+          {%- if r.invoice_date %} · invoice {{ r.invoice_date }}{% endif %}
+        </div>
+      </span>
+      <span id="pane-status">
+      {% if reading %}<span class="tag reading">READING</span>
+      {% elif sending %}<span class="tag reading">SENDING</span>
+      {% elif failed %}<span class="tag held">FAILED</span>
+      {% elif r.in_outlook %}<span class="tag outlook">IN OUTLOOK</span>
+      {% elif d.status == 'sent' %}<span class="tag sent">SENT</span>
+      {% elif d.status == 'failed' %}<span class="tag send-failed">SEND FAILED</span>
+      {% elif mm %}<span class="tag mismatch">MISMATCH DETECTED</span>
+      {% elif r.sendable %}<span class="tag ready">READY</span>
+      {% else %}<span class="tag held">{{ r.hold_reasons | length }} TO FIX</span>{% endif %}
+      </span>
+    </div>
+
+    <h2 class="dpane-subject">{{ d.invoice_no or ('New mail' if d.manual else 'No invoice number') }}
+      {%- if d.extra_invoice_nos %} <span class="dpane-joined" title="The same consignment: one mail for both invoices">+ {{ d.extra_invoice_nos }}</span>{% endif %}</h2>
+
+    <div class="dpane-meta">
+      {% if courier %}
+        <span class="who">
+          {{ courier }}{% if not r.courier_name %} (unconfirmed){% endif %}
+        </span>
+      {% endif %}
+      {% if d.manual %}<span class="who">Written by hand</span>{% endif %}
+      {% if r.ocr_state == 'done' %}<span>· read from the scan</span>{% endif %}
+      {% if r.mail_edited %}<span>· mail edited by hand</span>{% endif %}
+      <span class="spacer" style="flex:1"></span>
+      {% if d.status != 'sent' and not d.manual %}
+        <button type="button" class="btn btn-small btn-quiet edit-toggle"
+                aria-expanded="{{ 'true' if error or edit_miss else 'false' }}" aria-controls="editform-{{ r.id }}"
+                onclick="var f = document.getElementById('editform-{{ r.id }}'); f.hidden = !f.hidden; this.setAttribute('aria-expanded', String(!f.hidden));">
+          Edit details</button>
+      {% endif %}
+    </div>
+
+    {% if d.status != 'sent' and not d.manual %}
+      {# Every field of the dispatch in one place. Closed until wanted — most
+         dispatches need nothing typed — and opened from the button at the
+         right of the line above; open already when a box in it is missing. #}
+      <div class="editbox">
+        <form class="editgrid" id="editform-{{ r.id }}" {{ '' if error or edit_miss else 'hidden' }}
+              hx-post="{{ url_for('edit_dispatch', dispatch_id=r.id, next='pane', status=status, q=search or None) }}"
+              hx-target="#detail-pane" hx-swap="outerHTML">
+          <label{{ mark(miss, 'customer_name') }}><span class="lbl">Customer name {{ badge(miss, 'customer_name') }}</span>
+            {# Saving the details is reading the name: Save details clears "check
+               the spelling" with everything else, no second click (5 Oct 2026). #}
+            <input type="text" name="customer_name" value="{{ r.row.customer_book_name or d.customer_name or '' }}"></label>
+          {# No email box here (5 Oct 2026): the TO addresses below the form are
+             the one place an address is typed. #}
+          <label{{ mark(miss, 'invoice_no') }}><span class="lbl">Invoice number {{ badge(miss, 'invoice_no') }}</span>
+            <input type="text" name="invoice_no" value="{{ d.invoice_no or '' }}"></label>
+          <label{{ mark(miss, 'invoice_date') }}><span class="lbl">Invoice date {{ badge(miss, 'invoice_date') }}</span>
+            <input type="date" name="invoice_date" value="{{ d.invoice_date or '' }}"></label>
+          <label{{ mark(miss, 'invoice_total') }}><span class="lbl">Invoice total {{ badge(miss, 'invoice_total') }}</span>
+            <input type="text" name="invoice_total" inputmode="decimal" value="{{ d.invoice_total or '' }}"
+                   placeholder="e.g. 109950.04"></label>
+          <label{{ mark(miss, 'dispatch_date') }}><span class="lbl">Dispatch date {{ badge(miss, 'dispatch_date') }}</span>
+            {# DD/MM/YY, typed or picked (5 Oct 2026). A browser's own date box
+               cannot show a two-digit year, so this is a short text box; the
+               calendar button opens the browser's picker on a hidden one. The
+               chips fill in today or yesterday in IST; Save details keeps it. #}
+            <span class="date-quick">
+              <input type="text" name="dispatch_date" class="date-short" value="{{ date_short(d.dispatch_date) }}"
+                     placeholder="DD/MM/YY" inputmode="numeric" autocomplete="off" maxlength="10"
+                     aria-label="Dispatch date, DD/MM/YY">
+              <button type="button" class="date-pick" onclick="pickDispatchDate(this)"
+                      title="Pick from a calendar" aria-label="Pick the dispatch date from a calendar">
+                <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor"
+                     stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/>
+                  <path d="M16 3v4M8 3v4M3 10h18"/></svg></button>
+              <input type="date" class="date-native" tabindex="-1" aria-hidden="true">
+              <button type="button" class="date-chip" onclick="setDispatchDate(this, 0)" title="Today (IST)">Today</button>
+              <button type="button" class="date-chip" onclick="setDispatchDate(this, 1)" title="Yesterday (IST)">Yest.</button>
+            </span></label>
+          <label{{ mark(miss, 'courier_name') }}><span class="lbl">Courier {{ badge(miss, 'courier_name') }}</span>
+            <input type="text" name="courier_name" list="courier-names-{{ r.id }}"
+                   value="{{ r.courier_name or d.courier_guess or '' }}"
+                   class="{{ 'wanted' if not r.courier_name }}"
+                   placeholder="Please select or enter the courier name">
+            <datalist id="courier-names-{{ r.id }}">
+              {% for name in COURIER_NAMES + learned_couriers() %}<option value="{{ name }}">{% endfor %}
+            </datalist></label>
+          <label{{ mark(miss, 'lr_number') }}><span class="lbl">LR number {{ badge(miss, 'lr_number') }}{{ unverified | safe }}</span>
+            <input type="text" name="lr_number" value="{{ d.lr_number or '' }}"
+                   placeholder="{{ 'read it off the scan' if r.lr_is_handwritten else '' }}">
+            {% if 'lr_number' in miss and r.lr_guess %}
+              {# The reading of the handwriting is offered, never saved on its own. #}
+              <span class="miss-hint">{{ 'The handwriting reads' if r.lr_is_handwritten else 'The courier slip reads' }} <b>{{ r.lr_guess }}</b>
+                {%- if not r.lr_guess_trusted %} — doubtful, check the scan{% else %} — check the digits{% endif %}
+                <button type="button" class="linkbtn" data-v="{{ r.lr_guess }}"
+                        onclick="var i = this.closest('label').querySelector('input'); i.value = this.dataset.v; i.focus();">Use it</button></span>
+            {% endif %}</label>
+          <label{{ mark(miss, 'box_count') }}><span class="lbl">Cartons {{ badge(miss, 'box_count') }}{{ unverified | safe }}</span>
+            <input type="number" name="box_count" min="0" value="{{ r.box_count or '' }}"></label>
+          <label><span class="lbl">Weight (kg){{ unverified | safe }}</span>
+            <input type="text" name="weight_kg" value="{{ r.weight_kg or '' }}"></label>
+          <div class="editgrid-acts">
+            {% if error %}<span class="err-flash">{{ error }}</span>{% endif %}
+            <button class="btn btn-go btn-small" type="submit">Save details</button>
+          </div>
+        </form>
+      </div>
+    {% endif %}
+    </div>
+      {# Who it goes to, in the header card: several addresses in each box.
+         Typing one and Enter (or a comma) makes it a chip; each change saves on
+         its own. The boxes sit outside #pane-top, so the header redrawn after
+         a save never takes the box being typed in away from under the cursor. #}
+      {% macro tagbox(name, label, addrs, placeholder, fixed=[]) %}
+        <div class="recip-row" data-field="{{ name }}">
+          <label class="draft-label recip-label" for="{{ name }}-input-{{ r.id }}">{{ label }}</label>
+          <div class="tagbox" onclick="this.querySelector('.tag-input') && this.querySelector('.tag-input').focus()">
+            {# The default CC from Settings: on every mail, so not removable here
+               — and not a .tag-chip, so it is never saved as this mail's own. #}
+            {% for a in fixed %}
+              <span class="tag-fixed" title="On every mail — change it on Settings">{{ a }}</span>
+            {% endfor %}
+            {% for a in addrs %}
+              <span class="tag-chip" data-value="{{ a }}">{{ a }}{% if d.status != 'sent' %}<button type="button" class="chip-x"
+                    aria-label="Remove {{ a }}">×</button>{% endif %}</span>
+            {% endfor %}
+            {% if d.status != 'sent' %}
+              <input type="text" class="tag-input" id="{{ name }}-input-{{ r.id }}" inputmode="email"
+                     autocomplete="off" placeholder="{{ placeholder if not addrs else 'add…' }}"
+                     aria-label="Add {{ label | lower }} address">
+              <input type="hidden" name="{{ name }}" value="{{ addrs | join(', ') }}">
+            {% endif %}
+          </div>
+        </div>
+      {% endmacro %}
+      <form class="recips recips-compact" id="recips-{{ r.id }}"
+            hx-post="{{ url_for('save_recipients', dispatch_id=r.id, next='pane', status=status, q=search or None) }}"
+            hx-trigger="recips-changed" hx-swap="none"
+            hx-select-oob="#recips-state,#gaps-slot,#pane-top,#readout-slot,#draft-acts">
+        {{ tagbox('to', 'TO', recipients.to, 'add an address — Enter to add') }}
+        {{ tagbox('cc', 'CC', recipients.cc, 'add more…' if recipients.default_cc else 'optional', recipients.default_cc) }}
+        {{ tagbox('bcc', 'BCC', recipients.bcc, 'optional — hidden') }}
+        <div class="recip-foot" id="recips-state">
+          {% if 'to' in miss %}
+            {# Redrawn with every save of the boxes above, and the TO box is amber
+               for exactly as long as this is here (:has in the stylesheet). #}
+            <span class="miss-badge need-to">{{ miss.to }} — add at least one To address</span>
+          {% endif %}
+          {% if d.status == 'sent' %}
+            <span class="hint">Sent to these addresses.</span>
+          {% elif recipients.own %}
+            <span class="recip-own">For this dispatch only</span>
+            {% if customer %}<span class="hint">— {{ customer.name }}'s own:
+              {{ recipients.customer_to | join(', ') or 'none' }}{% if recipients.customer_cc %}, CC {{ recipients.customer_cc | join(', ') }}{% endif %}{% if customer.bcc_emails %}, BCC {{ customer.bcc_emails }}{% endif %}</span>{% endif %}
+          {% elif customer %}
+            <span class="hint">{{ customer.name }}'s addresses, from the Customers page.</span>
+          {% endif %}
+          {% if d.status != 'sent' and customer %}
+            {# Said at once, before the save comes back: over the internet the
+               answer can take a moment, and a tick that seems to do nothing
+               gets clicked again. The reply redraws this line anyway. #}
+            <label class="recip-remember"><input type="checkbox" name="remember" value="1"
+                   onchange="var said = this.parentNode.querySelector('.remember-text');
+                             said.textContent = this.checked ? said.dataset.saved : said.dataset.idle;
+                             this.parentNode.classList.toggle('is-saved', this.checked);
+                             htmx.trigger(this.form, 'recips-changed')">
+              <span class="remember-text" data-idle="Use these for {{ customer.name }} from now on"
+                    data-saved="✓ Saved for {{ customer.name }} from now on">Use these for {{ customer.name }} from now on</span></label>
+          {% endif %}
+        </div>
+      </form>
+    </div>
+
+    {# --- what the machine understood ---------------------------------------- #}
+    <div class="docs-grid">
+    <div id="readout-slot" class="slot">
+    {% if d.manual %}
+      {% include "_manualcard.html" %}
+    {% elif reading %}
+      <div class="readout">
+        <div class="readout-head"><span class="spinner"></span> Reading the scan</div>
+        <div class="readout-lead">
+          The invoice number, date, total and items will appear here.
+        </div>
+      </div>
+    {% elif failed %}
+      <div class="gaps">
+        <div class="gaps-head">The scan could not be read</div>
+        <div class="gaps-note">
+          The reader gave up on this file — it may be damaged, blank, or took
+          too long. Try reading it again; if it fails twice, type the details
+          in below.
+        </div>
+        <button type="button" class="btn btn-go btn-small"
+                hx-post="{{ url_for('reread', dispatch_id=r.id, next='pane') }}"
+                hx-target="#detail-pane" hx-swap="outerHTML">Read it again</button>
+      </div>
+    {% else %}
+      <div class="readout">
+        <div class="readout-head">
+          Read from the documents
+          <span class="spacer"></span>
+          <span class="badge">SUMMARY</span>
+        </div>
+        {% set source = mail_files | selectattr('role', 'equalto', 'primary') | first %}
+        {% if source %}
+          {# The one file everything below was read from. #}
+          <div class="readout-source">
+            <span class="attach-badge is-primary">Primary Document - Extracted</span>
+            <a href="{{ source.url }}" target="_blank" rel="noopener noreferrer">{{ source.name }}</a>
+          </div>
+        {% endif %}
+        <div class="readout-lead">
+          {{ r.fan_count and plural(r.fan_count, 'fan') or 'Items' }}
+          to {{ r.row.customer_book_name or d.customer_name or 'this customer' }}
+          {%- if courier %}, by {{ courier }}{% endif %}.
+        </div>
+        <dl>
+          <dt>Courier</dt>
+          <dd {{ 'class=unread' if not r.courier_name }}>
+            {{ r.courier_name or (d.courier_guess ~ ' — not confirmed' if d.courier_guess else 'not identified') }}
+          </dd>
+
+          <dt>LR number</dt>
+          <dd {{ 'class=unread' if not d.lr_number }}>{{ d.lr_number or 'not read — type it in' }}{{ unverified | safe }}</dd>
+
+          <dt>Cartons</dt>
+          <dd {{ 'class=unread' if not r.box_count }}>
+            {{ r.box_count or 'not counted' }}{% if r.box_count and r.box_count_estimated %} (estimate){% endif %}{{ unverified | safe }}
+          </dd>
+
+          <dt>Weight</dt>
+          <dd {{ 'class=unread' if not r.weight_kg }}>{{ r.weight_kg and (r.weight_kg ~ ' kg') or 'not read' }}{{ unverified | safe }}</dd>
+
+          <dt>Invoice total</dt>
+          <dd {{ 'class=unread' if not r.invoice_total }}>{{ r.invoice_total or 'not read' }}</dd>
+
+          {% set fr = (preview.rows or []) | selectattr('key', 'equalto', 'freight') | first %}
+          {% if fr and fr.value %}
+            <dt>Freight in the mail</dt>
+            <dd>{{ fr.value }}
+              <span class="hint" style="font-weight:400">—
+                {% if fr.source == 'calculator' %}from the Freight Calculator{% if fr.calc %} ({{ fr.calc }}){% endif %}{% else %}typed into the mail{% endif %}
+              </span></dd>
+          {% endif %}
+
+          <dt>Documents</dt>
+          <dd>
+            {% if d.files_purged_at %}
+            deleted from here {{ 'once opened in Outlook' if r.in_outlook else 'after sending' }} ({{ stamp_out(d.files_purged_at) }}) — {{ 'the Outlook draft has them' if r.in_outlook else "the mail's Sent copy has them" }}
+            {% else %}
+            {{ 'signed scan' if not r.using_system_copy else 'system copy — no signed scan filed' }}
+            {%- if r.lr_in_bundle %}, LR inside the bundle
+            {%- elif r.has_lr_copy %}, LR copy attached
+            {%- elif r.lr_on_invoice %}, LR written on the invoice{% endif %}
+            {% endif %}
+          </dd>
+        </dl>
+
+        {% if r.parse_notes %}
+          <ul class="hint" style="margin:10px 0 0; padding-left:18px;">
+            {% for note in r.parse_notes %}<li>{{ note }}</li>{% endfor %}
+          </ul>
+        {% endif %}
+      </div>
+    {% endif %}
+    </div>
+    </div>
+
+    {# --- the items, which become Total Items -------------------------------- #}
+    {# Each change is saved when the box is left, and answered with this card
+       and the parts of the pane it can change — the mail, the gaps, the
+       readout, the status — picked out of the reply (hx-select-oob), so the
+       pane does not jump back to its top in the middle of somebody's edit. #}
+    {% set item_swap = 'hx-target="#items-card" hx-select="#items-card" hx-swap="outerHTML" hx-select-oob="#mail-preview,#gaps-slot,#readout-slot,#pane-top"' %}
+    {% set editable = d.status != 'sent' and not sending %}
+    {% if d.manual %}
+      {# A hand-written mail has no invoice lines: its Total Items is typed in the table. #}
+      <div id="items-card" hidden></div>
+    {% else %}
+    <div class="dcard itemscard" id="items-card">
+      <div class="itemscard-head">
+        <strong>Items</strong>
+        {{ badge(miss, 'category') }} {{ badge(miss, 'quantity') }}
+      </div>
+      {# Two items to a row — ceil(n / 2) rows — each a compact card: kind,
+         model, quantity, remove (the office's order, 7 Dec 2026; no HSN — the
+         mail does not carry it either). No unit box: the mail writes "No" for one and
+         "Nos" for more, and a unit already on a line is kept as it is. #}
+      <div class="itemgrid {{ 'is-single' if items | length < 2 }}">
+        {% if items %}
+          {% for _ in range(2 if items | length > 1 else 1) %}
+            <div class="itemgrid-head" aria-hidden="true">
+              <span>Category</span><span>Model</span><span>Qty</span><span></span>
+            </div>
+          {% endfor %}
+        {% endif %}
+        {% for it in items %}
+          <div class="itemcell"
+               {% if editable %}hx-post="{{ url_for('save_item', dispatch_id=r.id, item_id=it.id, next='pane', status=status, q=search or None) }}"
+               hx-trigger="change" hx-include="this" {{ item_swap | safe }}{% endif %}>
+            <select name="category" id="it-{{ it.id }}-kind" {{ 'disabled' if not editable }}
+                    class="ic-kind {{ 'wanted' if not it.category }}" aria-label="Category"
+                    {% if not it.category and 'category' in miss %}data-missing="category"{% endif %}>
+              <option value="" {{ 'selected' if not it.category }}>— pick —</option>
+              {% for key, label in CATEGORY_LABELS.items() %}
+                <option value="{{ key }}" {{ 'selected' if it.category == key }}>{{ label }}</option>
+              {% endfor %}
+            </select>
+            <div class="ic-name">
+              <input type="text" name="item_name" id="it-{{ it.id }}-name"
+                     value="{{ it.item_name }}" {{ 'disabled' if not editable }} aria-label="Model or description">
+            </div>
+            <input type="number" name="quantity" min="0" id="it-{{ it.id }}-qty"
+                   value="{{ it.quantity if it.quantity else '' }}" {{ 'disabled' if not editable }}
+                   class="ic-qty {{ 'wanted' if not it.quantity }}" aria-label="Quantity"
+                   {% if not it.quantity and 'quantity' in miss %}data-missing="quantity"{% endif %}>
+            {% if editable %}
+              <button type="button" class="rowdel" title="Remove this line"
+                      aria-label="Remove {{ it.item_name }}"
+                      hx-post="{{ url_for('delete_item', dispatch_id=r.id, item_id=it.id, next='pane', status=status, q=search or None) }}"
+                      hx-confirm="Remove {{ it.item_name or 'this line' }}?"
+                      {{ item_swap | safe }}>
+                <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor"
+                     stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/></svg>
+              </button>
+            {% else %}<span></span>{% endif %}
+          </div>
+        {% else %}
+          <p class="hint itemgrid-empty">No items were read from this invoice — add them below.</p>
+        {% endfor %}
+      </div>
+      {% if editable %}
+        <div class="itemadd">
+          <select name="category" id="add-{{ r.id }}-kind" class="ic-kind" aria-label="Category">
+            <option value="">auto</option>
+            {% for key, label in CATEGORY_LABELS.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
+          </select>
+          <input type="text" name="item_name" placeholder="e.g. CLIFF BLACK" id="add-{{ r.id }}-name"
+                 aria-label="Model or description"
+                 onkeydown="if(event.key==='Enter'){event.preventDefault();this.closest('.itemadd').querySelector('.additem').click();}">
+          <input type="number" name="quantity" min="1" value="1" id="add-{{ r.id }}-qty" class="ic-qty" aria-label="Quantity">
+          <button type="button" class="btn btn-small additem"
+                  hx-post="{{ url_for('add_item', dispatch_id=r.id, next='pane', status=status, q=search or None) }}"
+                  hx-include="closest .itemadd" {{ item_swap | safe }}>+ Add item</button>
+        </div>
+      {% endif %}
+    </div>
+    {% endif %}
+
+    {# --- the mail ---------------------------------------------------------- #}
+    <div class="draft">
+      <div class="draft-head">
+        <div class="draft-title">
+          The mail as it would go out
+          {% if r.mail_edited %}<span class="tag sent">EDITED</span>{% endif %}
+        </div>
+        <div class="draft-note">
+          {% if d.status == 'sent' %}
+            {% if r.in_outlook %}Opened in Outlook {{ stamp_out(d.sent_at) }} — sent from there. Kept as a record.
+            {% else %}Sent {{ stamp_out(d.sent_at) }}. Kept as a record — it cannot be sent again.{% endif %}
+          {% endif %}
+        </div>
+      </div>
+
+      {# --- what is still missing: counted here, above the mail, and each one
+           a jump to its box. Redrawn with every save that can close one. #}
+      <div id="gaps-slot" class="slot">
+      {% set last = (log | selectattr('status', 'ne', 'dry_run') | first) if log else None %}
+      {% if d.status == 'failed' and last and last.status == 'failed' and not sending %}
+        {# The mail did not go. Said here, in words, with what the server
+           answered — the same row stays open and Send tries again. #}
+        <div class="failbar" role="alert">
+          <span class="failbar-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"
+                 stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M15 9l-6 6M9 9l6 6"/></svg></span>
+          <div class="failbar-body">
+            <div class="failbar-title"><strong>Send failed</strong> · {{ stamp_out(last.created_at) }}
+              {%- if last.attempt > 1 %} · attempt {{ last.attempt }}{% endif %}</div>
+            <div class="failbar-error">{{ last.error }}</div>
+            <div class="failbar-hint">Nothing reached the customer. Put it right, then press Send to try again.</div>
+          </div>
+        </div>
+      {% endif %}
+      {% if held %}
+        {% set n = r.hold_reasons | length %}
+        <div class="fixbar" role="status">
+          <span class="fixbar-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"
+                 stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/>
+              <path d="M12 9v4M12 17h.01"/></svg></span>
+          <div class="fixbar-body">
+            <div class="fixbar-title"><strong>Action Required:</strong>
+              {{ n }} item{{ '' if n == 1 else 's' }} need{{ 's' if n == 1 else '' }} details before sending</div>
+            <div class="fixbar-list">
+              {% for reason in r.hold_reasons %}
+                {% set hit = reason_field(reason) %}
+                {% if hit %}
+                  <button type="button" class="fixchip" title="{{ reason }}"
+                          onclick="highlightMissing('{{ hit[0] }}')">{{ hit[2] }}</button>
+                {% else %}
+                  <span class="fixchip is-plain" title="{{ reason }}">{{ reason | short_reason }}</span>
+                {% endif %}
+              {% endfor %}
+            </div>
+          </div>
+          {% if miss %}
+            <button type="button" class="fixbar-go" onclick="highlightMissing()">
+              Highlight Missing Fields
+              <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor"
+                   stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+          {% endif %}
+        </div>
+      {% endif %}
+      </div>
+
+      {# The subject: its label over a plain, bordered box, the two as one. #}
+      <div class="subject-field">
+        <div class="subject-label-row">
+          <label class="subject-label" for="subject-{{ r.id }}">Subject</label>
+          {% if preview.edited and d.status != 'sent' %}
+            <button type="button" class="linkbtn mail-reset"
+                    hx-post="{{ url_for('reset_mail', dispatch_id=r.id, next='pane', status=status, q=search or None) }}"
+                    hx-target="#detail-pane" hx-swap="outerHTML"
+                    hx-confirm="Put the wording of this mail back to the template? What you typed in it is lost; the table, the addresses and the note stay.">
+              Back to the template</button>
+          {% endif %}
+        </div>
+        <input type="text" class="subject-edit" name="subject" id="subject-{{ r.id }}" value="{{ preview.subject }}"
+               placeholder="Enter email subject line…"
+               {% if d.status == 'sent' %}readonly{% else %}
+               hx-post="{{ url_for('save_subject', dispatch_id=r.id, next='pane', status=status, q=search or None) }}"
+               hx-trigger="change" hx-target="#detail-pane" hx-swap="outerHTML"
+               onkeydown="if (event.key === 'Enter') { event.preventDefault(); this.blur(); }"{% endif %}>
+      </div>
+
+      {% if d.status != 'sent' %}
+        {# Most dispatches have no note, and then the mail has no Note at all —
+           no heading, no gap. Typing one puts it above Total Items. #}
+        <form class="notebox"
+              hx-post="{{ url_for('save_typed', dispatch_id=r.id, next='pane', status=status, q=search or None) }}"
+              hx-target="#detail-pane" hx-swap="outerHTML">
+          <label class="draft-label" for="repair-note-{{ r.id }}" style="padding:12px 0 0">
+            ADD note
+          </label>
+          <textarea id="repair-note-{{ r.id }}" name="repair_note" rows="2"
+                    placeholder="e.g. 1 No Humanoid Fan which was received back after repair work now being sent back">{{ d.repair_note or '' }}</textarea>
+          <div class="notebox-acts">
+            <button class="btn btn-small" type="submit">Save note</button>
+            {% if d.repair_note %}
+              {# Its own request, carrying nothing but the empty note: inside
+                 the form above it would send the typed text as well, and the
+                 text would win. #}
+              <button class="btn btn-small btn-quiet" type="button"
+                      hx-post="{{ url_for('save_typed', dispatch_id=r.id, next='pane', status=status, q=search or None) }}"
+                      hx-vals='{"repair_note": ""}' hx-params="repair_note"
+                      hx-target="#detail-pane" hx-swap="outerHTML">Remove note</button>
+            {% endif %}
+          </div>
+        </form>
+      {% endif %}
+
+      {# The mail's table, edited where it is read. Each row saves when its box
+         is left; the reply is this block and the parts of the pane a row can
+         change, picked out of it — so nothing jumps. A value the dispatch can
+         hold (cartons, courier, LR) goes into the dispatch and
+         the row stays live; anything else stays as typed, marked, with a ↺
+         back to the dispatch's own. Empty rows show as boxes to fill and are
+         left out of the mail itself. Freight is the exception: only the
+         Freight Calculator's Apply fills it. #}
+      {% set table_swap = 'hx-target="#mail-preview" hx-select="#mail-preview" hx-swap="outerHTML" hx-select-oob="#items-card,#gaps-slot,#readout-slot,#pane-top"' %}
+      {% set can_edit_table = preview.rows is not none and editable %}
+      {# The invoice beside the mail that describes it: the same PDF that goes
+         with the mail, opened in a new tab to check the one against the other. #}
+      <div class="mailcard">
+      <div class="mailcard-head">
+        <span class="mailcard-title">Mail body</span>
+        {% if d.invoice_scan_path or d.invoice_pdf_path %}
+          <a class="invoice-pill" href="{{ url_for('file_for', dispatch_id=r.id, kind='invoice') }}"
+             target="_blank" rel="noopener noreferrer" title="Open the invoice PDF in a new tab">
+            Preview Invoice PDF
+            <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor"
+                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>
+            <span class="sr-only">(opens in a new tab)</span></a>
+        {% elif d.files_purged_at %}
+          <span class="files-gone" title="Deleted {{ stamp_out(d.files_purged_at) }}">{{ 'Files deleted · the Outlook draft has them' if r.in_outlook else 'Files deleted after sending · copy in Sent' }}</span>
+        {% endif %}
+      </div>
+      <div class="draft-body mailpreview" id="mail-preview">
+        {% if can_edit_table %}
+          {# The mail's own words, typed straight into it: everything above the
+             table, and everything below. Enter makes a new line, blank lines
+             stay as spacing; it saves when the box is left. A paragraph left
+             as it was keeps following the dispatch. #}
+          {% set free_post = 'hx-post="' ~ url_for('save_freetext', dispatch_id=r.id, next='pane', status=status, q=search or None) ~ '" hx-trigger="change" ' ~ table_swap %}
+          <textarea class="freetext" name="opening" rows="{{ (preview.opening or '').count('\n') + 1 }}"
+                    aria-label="The mail's text above the table" spellcheck="true"
+                    placeholder="Dear …" {{ free_post | safe }}>{{ preview.opening }}</textarea>
+          {{ preview.note_html | safe }}
+          <table class="mailtable-edit" cellspacing="0">
+            {% for row in preview.rows %}
+              {% set row_miss = row.key == 'freight' and 'freight' in miss %}
+              <tr data-key="{{ row.key or '' }}" class="{{ 'is-typed' if row.manual and row.key }} {{ 'is-empty' if not row.value and not row.optional }} {{ 'is-optional' if row.optional and not row.value }} {{ 'is-missing' if row_miss }}"
+                  {% if row_miss %}data-missing="freight"{% endif %}
+                  hx-post="{{ url_for('edit_mail_row', dispatch_id=r.id, index=row.index, next='pane', status=status, q=search or None) }}"
+                  hx-trigger="change" hx-include="this" {{ table_swap | safe }}>
+                <th><textarea name="label" rows="{{ row.shown_label.count('\n') + 1 }}" id="mt-{{ r.id }}-{{ row.index }}-label"
+                              placeholder="Row name" aria-label="Row name"
+                              onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}">{{ row.shown_label }}</textarea></th>
+                <td>
+                  {% if row.locked %}
+                    {# The calculator's cell: Apply in the drawer is the only
+                       way a figure gets here, so there is nothing to type. #}
+                    <textarea id="mt-{{ r.id }}-{{ row.index }}-value" rows="1" readonly
+                              class="mt-calc" onclick="freightOpen()"
+                              placeholder="not worked out yet — use the Freight Calculator"
+                              aria-label="{{ row.label }} (set with the Freight Calculator)">{{ row.value }}</textarea>
+                  {% else %}
+                  <textarea name="value" id="mt-{{ r.id }}-{{ row.index }}-value"
+                            rows="{{ row.value.count('\n') + 1 }}"
+                            placeholder="{{ row.placeholder }}"
+                            aria-label="{{ row.label or 'Row' }}">{{ row.value }}</textarea>
+                  {% endif %}
+                  <span class="mt-acts">
+                    {% if row.key == 'freight' %}
+                      <button type="button" class="mt-btn" title="Open the Freight Calculator"
+                              aria-label="Open the Freight Calculator" onclick="freightOpen()">🧮</button>
+                    {% elif row.manual and row.key %}
+                      <button type="button" class="mt-btn" title="Use the dispatch's own value"
+                              aria-label="Use the dispatch's own value for {{ row.label }}"
+                              hx-post="{{ url_for('auto_mail_row', dispatch_id=r.id, index=row.index, next='pane', status=status, q=search or None) }}"
+                              {{ table_swap | safe }}>↺</button>
+                    {% endif %}
+                    <button type="button" class="mt-btn mt-del" title="Remove this row from the mail"
+                            aria-label="Remove {{ row.label or 'this row' }}"
+                            hx-post="{{ url_for('delete_mail_row', dispatch_id=r.id, index=row.index, next='pane', status=status, q=search or None) }}"
+                            hx-confirm="Remove the “{{ row.label or 'blank' }}” row from this mail?"
+                            {{ table_swap | safe }}>✕</button>
+                  </span>
+                  {% if row_miss %}
+                    <span class="mt-note">{{ badge(miss, 'freight') }} use the Freight Calculator 🧮</span>
+                  {% elif row.key == 'freight' and row.value and row.source == 'calculator' %}
+                    <span class="mt-note">from the Freight Calculator{% if row.calc %} — {{ row.calc }}{% endif %}</span>
+                  {% elif row.manual and row.key %}
+                    <span class="mt-note">typed by hand{% if row.auto %} — the dispatch says
+                      “{{ row.auto | replace('\n', ' / ') | truncate(48) }}”{% endif %}</span>
+                  {% endif %}
+                </td>
+              </tr>
+            {% endfor %}
+          </table>
+          <div class="mt-tools">
+            <button type="button" class="btn btn-small"
+                    hx-post="{{ url_for('add_mail_row', dispatch_id=r.id, next='pane', status=status, q=search or None) }}"
+                    {{ table_swap | safe }}>+ Add table row</button>
+            {% if d.mail_table %}
+              <button type="button" class="linkbtn"
+                      hx-post="{{ url_for('reset_mail_table', dispatch_id=r.id, next='pane', status=status, q=search or None) }}"
+                      hx-confirm="Put this mail's table back to the standard rows, all filled from the dispatch?"
+                      {{ table_swap | safe }}>Reset table</button>
+            {% endif %}
+          </div>
+          <textarea class="freetext" name="closing" rows="{{ (preview.closing or '').count('\n') + 1 }}"
+                    aria-label="The mail's text below the table" spellcheck="true"
+                    placeholder="Regards, …" {{ free_post | safe }}>{{ preview.closing }}</textarea>
+          {# Under the sign-off on every mail: the delivery notice, not editable. #}
+          <div class="mail-notice" role="note">
+            <strong>🚚 Important Delivery Notice:</strong><br>
+            Please inspect your package thoroughly before accepting or signing for delivery. If you notice any
+            damage, tampering, or issues with the package, please raise your concern immediately with the
+            delivery partner (courier rider) before they leave.</div>
+        {% else %}
+          {{ preview.html | safe }}
+        {% endif %}
+      </div>
+
+      {# --- what goes with the mail: the invoice the details were read from,
+           then anything added beside it. Each saves (or goes) at once; the
+           files live in storage only until the mail has gone. #}
+      {% set n_files = mail_files | length %}
+      <div class="attach-strip" id="attachments">
+        <div class="attach-head">
+          <span class="attach-title">Attachments</span>
+          <span class="attach-count">
+            {%- if n_files %}{{ n_files }} File{{ '' if n_files == 1 else 's' }} Attached ({{ mail_files | sum(attribute='bytes') | filesize }})
+            {%- elif sent_files %}{{ sent_files | length }} File{{ '' if sent_files | length == 1 else 's' }} Sent
+            {%- else %}No files attached{% endif %}</span>
+          <span class="spacer"></span>
+          {% if editable %}
+            <form class="attach-add" hx-post="{{ url_for('add_files', dispatch_id=r.id, next='pane', status=status, q=search or None) }}"
+                  hx-encoding="multipart/form-data" hx-trigger="change" hx-target="#detail-pane" hx-swap="outerHTML">
+              <label class="attach-add-btn">
+                <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor"
+                     stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+                {{ 'Attach File' if d.manual else 'Attach Secondary File' }}
+                <input type="file" name="files" multiple class="sr-only"
+                       aria-label="{{ 'Attach a file' if d.manual else 'Attach a secondary file — an LR scan, a delivery note, a warranty card' }}">
+              </label>
+            </form>
+          {% endif %}
+        </div>
+        {% if g.attach_error %}<p class="attach-error" role="alert">{{ g.attach_error }}</p>{% endif %}
+        {% if n_files %}
+          <ul class="attach-list">
+            {% for f in mail_files %}
+              <li class="attach-file is-{{ f.role }}">
+                <span class="attach-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"
+                       stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg></span>
+                <span class="attach-main">
+                  <a class="attach-name" href="{{ f.url }}" target="_blank" rel="noopener noreferrer" title="Open {{ f.name }}">{{ f.name }}</a>
+                  <span class="attach-meta">
+                    <span class="attach-size">{{ f.bytes | filesize }}</span>
+                    {% if f.role == 'primary' %}
+                      <span class="attach-badge is-primary">Primary Document - {{ 'Reading…' if reading else ('Not read' if failed else 'Extracted') }}</span>
+                    {% elif f.role == 'lr' %}
+                      <span class="attach-badge">LR copy</span>
+                    {% elif not d.manual %}
+                      <span class="attach-badge is-secondary">Secondary</span>
+                    {% endif %}
+                  </span>
+                </span>
+                {% if f.role == 'secondary' and editable %}
+                  <button type="button" class="attach-del" title="Remove from this mail" aria-label="Remove {{ f.name }}"
+                          hx-post="{{ url_for('remove_file', dispatch_id=r.id, file_id=f.id, next='pane', status=status, q=search or None) }}"
+                          hx-confirm="Take {{ f.name }} off this mail? The file is deleted."
+                          hx-target="#detail-pane" hx-swap="outerHTML">
+                    <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor"
+                         stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/></svg></button>
+                {% endif %}
+              </li>
+            {% endfor %}
+          </ul>
+        {% elif sent_files %}
+          <ul class="attach-list">
+            {% for name in sent_files %}
+              <li class="attach-file is-gone" title="Deleted from here after sending — the copy is in the Sent folder">
+                <span class="attach-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"
+                       stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg></span>
+                <span class="attach-main"><span class="attach-name">{{ name }}</span>
+                  <span class="attach-meta"><span class="attach-size">in Sent</span></span></span>
+              </li>
+            {% endfor %}
+          </ul>
+        {% endif %}
+      </div>
+      </div>
+
+      {# Redrawn with every save of the addresses as well: an address typed in
+         is what unlocks Open in Outlook, at once, not after the next Save. #}
+      <div class="draft-acts" id="draft-acts">
+        {% if d.status != 'sent' %}
+          {# Hands the mail to Outlook as a draft: the office looks it over and
+             presses Send there. #}
+          <button class="btn btn-go btn-outlook" type="button" {{ 'disabled' if not r.sendable or sending }}
+                  onclick="outlookOpen([{{ r.id }}], this)">
+            <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor"
+                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/>
+              <path d="m22 7-10 5L2 7"/></svg>
+            Open in Outlook
+          </button>
+          <button type="button" class="btn btn-outline" aria-haspopup="dialog" aria-controls="mail-modal"
+                  onclick="mailPreviewOpen('{{ url_for('mail_preview', dispatch_id=r.id) }}', this)">
+            Preview Mail</button>
+          <span class="spacer"></span>
+          {% if not d.manual %}
+          <button type="button" class="rowact reread"
+                  hx-post="{{ url_for('reread', dispatch_id=r.id, next='pane') }}"
+                  hx-target="#detail-pane" hx-swap="outerHTML"
+                  title="Read the documents again with the current parser">Re-read</button>
+          {% endif %}
+          {# A plain post, not htmx: the row has to leave the list beside us as
+             well as the pane, and the list is not ours to swap. #}
+          <form method="post" action="{{ url_for('remove', dispatch_id=r.id, next='queue') }}"
+                onsubmit="return confirm('Remove {{ d.invoice_no or 'this invoice' }} from the queue?\n\nIt is deleted, not kept. Upload the PDF again if you want it back.')">
+            <button class="rowact" type="submit">Remove</button>
+          </form>
+        {% else %}
+          <span class="hint">This dispatch has been mailed.</span>
+          <button type="button" class="btn btn-outline" aria-haspopup="dialog" aria-controls="mail-modal"
+                  onclick="mailPreviewOpen('{{ url_for('mail_preview', dispatch_id=r.id) }}', this)">
+            Preview Mail</button>
+        {% endif %}
+      </div>
+    </div>
+
+  </div>
+</section>
+
+{# The list entry for this dispatch, redrawn alongside the pane. An edit made
+   here — a gap closed, a scan sent to be read again — changes what the list
+   should say about it, and without this the list went on saying "4 TO FIX"
+   after all four were fixed. #}
+{% with oob = True, selected = r.id %}{% include "_ditem.html" %}{% endwith %}
+
+{# And the queue's ready count and send bar, which a closed gap can change. #}
+{% if footer_rows is defined %}
+  {% with oob = True, rows = footer_rows, counts = footer_counts %}
+    {% if rows %}{% include "_footer.html" %}{% endif %}
+  {% endwith %}
+{% endif %}

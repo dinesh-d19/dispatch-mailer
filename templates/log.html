@@ -1,0 +1,151 @@
+{% extends "base.html" %}
+{% block title %}MailStream Logistics - Mail log{% endblock %}
+{% block bodyclass %}app-page{% endblock %}
+{% block content %}
+
+{# Full width like the queue (8 Dec 2026): a white bar with the title, a
+   filter and a search; then one table, grouped by day, newest first. #}
+{% set n_opened = rows | selectattr('status', 'equalto', 'opened_in_outlook') | list | length %}
+{% set n_sent = rows | selectattr('status', 'equalto', 'sent') | list | length %}
+{% set n_failed = rows | selectattr('status', 'equalto', 'failed') | list | length %}
+<header class="pg-bar">
+  <div class="pg-top">
+    <div class="pg-title">
+      <span class="ml-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"
+             stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/>
+          <path d="m22 7-10 5L2 7"/></svg>
+      </span>
+      <div class="pg-name">
+        <nav class="crumb" aria-label="Breadcrumb"><a href="{{ url_for('queue') }}">MailStream Logistics</a><span aria-hidden="true">›</span><span aria-current="page">Mail log</span></nav>
+        <h1>Mail log <span class="pg-count">{{ rows | length }}</span></h1>
+      </div>
+    </div>
+    <span class="pg-spring"></span>
+    <label class="pg-search">
+      <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor"
+           stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input type="search" id="ml-search" placeholder="Search invoice, address or file" aria-label="Search the mail log" autocomplete="off">
+    </label>
+    <a class="ml-back" href="{{ url_for('queue') }}">
+      <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor"
+           stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+      Back to the queue</a>
+  </div>
+  <div class="seg"><div class="seg-track" role="group" aria-label="Show">
+    <button type="button" class="sg sg-all on" data-show="" aria-pressed="true"><span>All</span><span class="n">{{ rows | length }}</span></button>
+    {% if n_opened %}<button type="button" class="sg sg-indigo" data-show="opened_in_outlook" aria-pressed="false"><span>Opened in Outlook</span><span class="n">{{ n_opened }}</span></button>{% endif %}
+    {% if n_sent %}<button type="button" class="sg sg-blue" data-show="sent" aria-pressed="false"><span>Sent</span><span class="n">{{ n_sent }}</span></button>{% endif %}
+    {% if n_failed %}<button type="button" class="sg sg-red" data-show="failed" aria-pressed="false"><span>Failed</span><span class="n">{{ n_failed }}</span></button>{% endif %}
+  </div></div>
+</header>
+
+<div class="pg-body">
+<div class="ml-card">
+  {% if rows %}
+    <table class="ml-table">
+      <thead>
+        <tr><th class="ml-when-h">Time</th><th>Invoice</th><th>Status</th><th>To</th>
+            <th>Subject</th><th>Attachments</th><th>Via / error</th></tr>
+      </thead>
+      <tbody>
+        {% set ns = namespace(day=None) %}
+        {% for m in rows %}
+          {% set when = stamp_out(m.created_at).split(' ') %}
+          {% if when[0] != ns.day %}
+            {% set ns.day = when[0] %}
+            <tr class="ml-day"><th colspan="7" scope="colgroup">
+              {% if day_names and day_names.get(when[0]) %}<b>{{ day_names[when[0]] }}</b> <span>{{ when[0] }}</span>
+              {% else %}<b>{{ when[0] }}</b>{% endif %}
+            </th></tr>
+          {% endif %}
+          <tr class="ml-row" data-status="{{ m.status }}"
+              data-search="{{ ((m.invoice_no or '') ~ ' ' ~ (m.to_addrs or '') ~ ' ' ~ (m.cc_addrs or '') ~ ' ' ~ (m.subject or '') ~ ' ' ~ (m.attachment_names or '')) | lower }}">
+            <td class="ml-when">{{ when[1] if when | length > 1 else when[0] }}</td>
+            <td>
+              <a class="ml-invoice" href="{{ url_for('queue', open=m.dispatch_id, status='all') }}">
+                {{ m.invoice_no or 'manual mail' }}</a>
+            </td>
+            <td>
+              <span class="ml-badge ml-{{ m.status }}">{%- if m.status == 'opened_in_outlook' -%}
+                {{ {'via:outlook-web': 'opened in Outlook web', 'via:gmail': 'opened in Gmail',
+                    'via:mailto': 'opened in mail app'}.get(m.graph_message_id, 'opened in Outlook') }}
+              {%- else -%}{{ {'dry_run': 'dry run'}.get(m.status, m.status) }}{%- endif -%}</span>
+              {% if m.attempt > 1 %}<span class="ml-attempt" title="Attempt {{ m.attempt }} for this dispatch">#{{ m.attempt }}</span>{% endif %}
+            </td>
+            <td class="ml-to">
+              {% for a in (m.to_addrs or '').split(',') if a.strip() %}<strong>{{ a.strip() }}</strong>{% endfor %}
+              {% if m.cc_addrs %}<span class="ml-cc">cc {{ m.cc_addrs }}</span>{% endif %}
+              {% if m.bcc_addrs %}<span class="ml-cc">bcc {{ m.bcc_addrs }}</span>{% endif %}
+            </td>
+            <td class="ml-subject">{{ m.subject }}</td>
+            <td>
+              <span class="ml-files">
+                {% for f in (m.attachment_names or '').split(', ') if f.strip() %}
+                  <span class="ml-file" title="{{ f }}">
+                    <svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor"
+                         stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+                    <span>{{ f }}</span></span>
+                {% else %}<span class="ml-none">—</span>{% endfor %}
+              </span>
+            </td>
+            <td class="ml-id">
+              {% if m.status == 'failed' %}<span class="ml-error">{{ m.error }}</span>
+              {% else %}<span title="{{ m.graph_message_id }}">{{ (m.graph_message_id or '') | replace('via:', '') }}</span>{% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+        <tr class="ml-nomatch" hidden><td colspan="7" class="ml-empty">Nothing matches.</td></tr>
+      </tbody>
+    </table>
+  {% else %}
+    <div class="pg-empty">
+      <span class="pg-empty-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4 20-7z"/></svg></span>
+      <p class="ml-empty"><strong>Nothing has been sent yet.</strong><br>Every mail opened in Outlook is written down here.</p>
+    </div>
+  {% endif %}
+</div>
+</div>
+
+<script>
+  // Filter and search on the page itself; a day heading hides with its rows.
+  (function () {
+    var box = document.getElementById('ml-search');
+    var rows = Array.prototype.slice.call(document.querySelectorAll('.ml-row'));
+    var days = Array.prototype.slice.call(document.querySelectorAll('.ml-day'));
+    var none = document.querySelector('.ml-nomatch');
+    var show = '';
+    function apply() {
+      var q = box.value.trim().toLowerCase(), shown = 0;
+      rows.forEach(function (r) {
+        var hit = (!show || r.dataset.status === show) && (!q || r.dataset.search.indexOf(q) >= 0);
+        r.hidden = !hit;
+        if (hit) shown++;
+      });
+      days.forEach(function (d) {
+        var n = d.nextElementSibling, any = false;
+        while (n && !n.classList.contains('ml-day')) { if (n.classList.contains('ml-row') && !n.hidden) { any = true; break; } n = n.nextElementSibling; }
+        d.hidden = !any;
+      });
+      if (none) none.hidden = shown > 0 || !rows.length;
+    }
+    box.addEventListener('input', apply);
+    document.querySelectorAll('.seg .sg').forEach(function (b) {
+      b.addEventListener('click', function () {
+        document.querySelectorAll('.seg .sg').forEach(function (o) { o.classList.remove('on'); o.setAttribute('aria-pressed', 'false'); });
+        b.classList.add('on'); b.setAttribute('aria-pressed', 'true');
+        show = b.dataset.show; apply();
+      });
+    });
+  })();
+</script>
+<script>
+  // The table's header sticks just under the page's bar, however tall it is.
+  (function () {
+    var bar = document.querySelector('.pg-bar');
+    function fit() { document.documentElement.style.setProperty('--pg-bar-h', (bar && getComputedStyle(bar).position === 'sticky' ? bar.offsetHeight : 0) + 'px'); }
+    fit(); window.addEventListener('resize', fit);
+  })();
+</script>
+{% endblock %}

@@ -1,0 +1,24 @@
+# Never in the repository: the live data and anything secret.
+storage/
+!storage/graph.env.example
+.env
+*.env
+!*.env.example
+
+# Real supplier invoices: customer names, GSTINs, IRN hashes (see the README there).
+tests/sample_invoices/*
+!tests/sample_invoices/README.md
+
+# Tooling
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.claude/
+debug/
+*.log
+
+# The server installer's private Python and its tools (deploy/install.sh).
+.python/
+.tools/
+.cache/

@@ -1,0 +1,19 @@
+{# The foot of the queue: whether anything can leave, and the button that sends
+   the dispatches ticked in the list. Its own partial so the pane can redraw it
+   when a change it made alters what can be sent.
+
+   The ticks live on the list cards and belong to #send-form (in queue.html)
+   by form="send-form", as does the button here — so this bar can be redrawn
+   without losing them. static/js/queue.js keeps the count on the button and
+   holds the ticks across the moments htmx redraws a card. Nothing is ticked
+   for you: every send is live, so what goes should be what somebody chose. #}
+<div class="appfooter" id="appfooter" {% if oob %}hx-swap-oob="true"{% endif %}
+>
+  <span style="flex:1"></span>
+  {# The ticked dispatches — or, with none ticked, the one open in the pane
+     when it is ready to go (queueTargets in queue.js). #}
+  <button class="btn btn-go btn-outlook" type="button" id="send-selected" disabled
+          onclick="outlookOpen(queueTargets(), this)">
+    Open in Outlook (<span class="selcount">0</span>)
+  </button>
+</div>

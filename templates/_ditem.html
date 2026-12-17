@@ -1,0 +1,84 @@
+{# One dispatch in the list.
+
+   Answers one question only — which dispatch — so it carries what the eye
+   sorts on and nothing else: who it is for, what it is, whether it can go.
+   Everything editable lives in the pane beside it. #}
+{% set d = r.row %}
+{% set reading = r.ocr_state == 'pending' %}
+{% set courier = r.courier_name or d.courier_guess or '' %}
+{# Initials, not a photograph: a courier has no face, and two letters are the
+   quickest way to see that a run of rows all went with the same carrier. #}
+{% set initials = (courier.split() | map('first') | join | upper)[:2] if courier else '··' %}
+{% set failed = r.ocr_state == 'failed' %}
+{% set sending = is_sending(r.id) %}
+{# While the scan is being read the entry is watched: queue.js asks after
+   every watched entry in one request (/queue/reading) and fetches this one
+   from data-poll only once it is read. The entry that comes back carries no
+   data-poll, so the watching stops on its own. #}
+<div class="ditem-wrap" id="itemwrap-{{ r.id }}"
+     {% if oob %}hx-swap-oob="true"{% endif %}
+     {% if reading or sending %}
+       data-poll="{{ url_for('list_item', dispatch_id=r.id, selected=selected, status=status, q=search or None) }}"
+     {% endif %}>
+{# Beside the card, not inside it: a card is a link, and a checkbox or a button
+   inside a link is two things answering one click. The tick belongs to the
+   send form at the foot of the page. #}
+{% set can_send = r.sendable and not reading and not sending and d.status != 'sent' %}
+<label class="ditem-check" title="{{ 'Tick to send' if can_send else 'Not ready to send' }}">
+  <input type="checkbox" class="ditem-tick" name="dispatch_id" value="{{ r.id }}"
+         form="send-form" {{ 'disabled' if not can_send }}
+         aria-label="Send {{ d.invoice_no or 'this dispatch' }}">
+</label>
+{% if d.status != 'sent' and not sending %}
+  <form class="ditem-remove" method="post"
+        action="{{ url_for('remove', dispatch_id=r.id, next='queue') }}"
+        onsubmit="return confirm('Remove {{ d.invoice_no or 'this invoice' }} from the queue?\n\nIt is deleted, not kept. Upload the PDF again if you want it back.')">
+    <button type="submit" title="Remove from the queue" aria-label="Remove {{ d.invoice_no or 'this dispatch' }}">
+      <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor"
+           stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/></svg>
+    </button>
+  </form>
+{% endif %}
+<a class="ditem
+     {%- if r.id == selected %} on{% endif %}
+     {%- if reading %} is-reading
+     {%- elif failed %} is-failed
+     {%- elif d.status == 'sent' %} is-sent
+     {%- elif d.status == 'failed' %} is-sendfailed
+     {%- elif r.sendable %} is-ready
+     {%- else %} is-held{% endif %}"
+   id="item-{{ r.id }}"
+   href="{{ url_for('queue', status=status, q=search or None, open=r.id) }}"
+   hx-get="{{ url_for('pane', dispatch_id=r.id, status=status, q=search or None) }}"
+   hx-target="#detail-pane" hx-swap="outerHTML"
+   hx-push-url="{{ url_for('queue', status=status, q=search or None, open=r.id) }}"
+   onclick="selectItem(this)">
+
+  <span class="avatar">{{ initials }}</span>
+
+  <span class="ditem-main">
+    <span class="ditem-top">
+      <span class="ditem-cust">{{ d.customer_book_name or d.customer_name or 'no customer yet' }}</span>
+    </span>
+    <span class="ditem-sub">
+      {{ d.invoice_no or ('manual mail' if d.manual else 'no invoice number') }}{% if d.extra_invoice_nos %} + {{ d.extra_invoice_nos }}{% endif %}
+      {%- if r.courier_name %} · {{ r.courier_name }}
+      {%- elif d.courier_guess %} · {{ d.courier_guess }}?{% endif %}
+    </span>
+  </span>
+
+  <span class="ditem-side">
+    <span class="ditem-time">{{ r.dispatch_date or r.invoice_date or '—' }}</span><br>
+    {% if reading %}<span class="tag reading">READING</span>
+    {% elif sending %}<span class="tag reading">SENDING</span>
+    {% elif failed %}<span class="tag held">FAILED</span>
+    {% elif r.in_outlook %}<span class="tag outlook">IN OUTLOOK</span>
+    {% elif d.status == 'sent' %}<span class="tag sent">SENT</span>
+    {% elif d.status == 'failed' %}<span class="tag send-failed">SEND FAILED</span>
+    {% elif d.status != 'sent' and doc_mismatch(d) %}<span class="tag mismatch">MISMATCH</span>
+    {% elif r.sendable %}<span class="tag ready">READY</span>
+    {% else %}<span class="tag held">{{ r.hold_reasons | length }} TO FIX</span>{% endif %}
+  </span>
+</a>
+</div>

@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}MailStream Logistics - File deleted{% endblock %}
+{% block content %}
+{# A link to an invoice deleted after its mail went — from an old tab, or a
+   bookmark. Says where the copy is rather than a bare "not found". #}
+<div class="gone-card">
+  <h1>This file was deleted after the mail was sent</h1>
+  <p>Invoice {{ d.invoice_no or '' }} went out{% if d.sent_at %} on {{ stamp_out(d.sent_at) }}{% endif %}, and its
+    PDF and attachments were deleted from this computer on {{ stamp_out(d.files_purged_at) }}. Nothing is kept here
+    once a mail has gone.</p>
+  <p>The full mail, with every attachment, is in the <strong>Sent</strong> folder of
+    <strong>{{ sender }}</strong>.</p>
+  <a class="btn" href="{{ url_for('queue') }}">Back to MailStream Logistics</a>
+</div>
+{% endblock %}

@@ -1,0 +1,73 @@
+{# The mail as it will arrive — opened from "Preview Mail" beside Send. Built
+   by the route from the same pieces as the send itself. #}
+<div class="mp-head">
+  <div class="mp-title" id="mail-modal-title">Preview mail</div>
+  <button type="button" class="mp-close" onclick="mailPreviewClose()" aria-label="Close the preview">✕</button>
+</div>
+
+<div class="mp-scroll">
+  <div class="mp-envelope">
+    <div class="mp-subject">{{ subject }}</div>
+    <dl class="mp-meta">
+      <dt>From</dt><dd>{{ sender_name }}{% if sender %} &lt;{{ sender }}&gt;{% endif %}</dd>
+      <dt>To</dt><dd>{{ recipients.to | join(', ') or '— no address yet —' }}</dd>
+      {% if recipients.cc %}<dt>CC</dt><dd>{{ recipients.cc | join(', ') }}</dd>{% endif %}
+      {% if recipients.bcc %}<dt>BCC</dt><dd>{{ recipients.bcc | join(', ') }}
+        <span class="mp-hint">— not shown to the others</span></dd>{% endif %}
+    </dl>
+  </div>
+
+  {% if problem and d.status != 'sent' %}
+    <div class="mp-held" role="status">
+      <strong>Not ready to send yet.</strong>
+      {{ r.hold_reasons | length }} thing{{ '' if r.hold_reasons | length == 1 else 's' }} to fix first:
+      {% for reason in r.hold_reasons %}{{ reason | short_reason }}{{ ', ' if not loop.last }}{% endfor %}.
+    </div>
+  {% endif %}
+
+  <div class="mp-body">{{ body_html | safe }}</div>
+
+  {% if not attachments and d.files_purged_at and sent_files %}
+    {# Deleted after sending: the names are all that is left here. #}
+    <div class="mp-files">
+      {% for name in sent_files %}
+        <span class="mp-file is-gone" title="Deleted after sending — the copy is in the Sent folder">
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor"
+               stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>
+          <span class="mp-file-name">{{ name }}</span>
+          <span class="mp-file-size">in Sent</span>
+        </span>
+      {% endfor %}
+    </div>
+  {% endif %}
+  {% if attachments %}
+    <div class="mp-files">
+      {% for a in attachments %}
+        <span class="mp-file" title="{{ a.name }}">
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor"
+               stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>
+          <span class="mp-file-name">{{ a.name }}</span>
+          <span class="mp-file-size">{{ a.kb }} KB</span>
+        </span>
+      {% endfor %}
+    </div>
+  {% endif %}
+</div>
+
+<div class="mp-foot">
+  <span class="mp-hint">
+    {% if d.status == 'sent' and d.files_purged_at %}Sent {{ stamp_out(d.sent_at) }}. Its files were deleted from here
+      afterwards — the full mail, attachments included, is in the Sent folder of {{ sender }}.
+    {% elif r.in_outlook %}Opened in Outlook {{ stamp_out(d.sent_at) }} — kept as a record.
+    {% elif d.status == 'sent' %}Sent {{ stamp_out(d.sent_at) }} — kept as a record.
+    {% else %}Opens in Outlook as a draft, with the files attached — press Send there.{% endif %}
+  </span>
+  <span class="spacer" style="flex:1"></span>
+  <button type="button" class="btn btn-quiet" onclick="mailPreviewClose()">Close</button>
+  {% if d.status != 'sent' %}
+    <button class="btn btn-go btn-outlook" type="button" {{ 'disabled' if not r.sendable or problem }}
+            onclick="outlookOpen([{{ r.id }}], this)">Open in Outlook</button>
+  {% endif %}
+</div>

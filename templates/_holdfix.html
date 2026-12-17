@@ -1,0 +1,124 @@
+{# The forms that clear a hold, shared by the queue row and the dispatch page.
+
+   `back` says where to return afterwards. On the queue the row replaces itself
+   over htmx; on the dispatch page there is no row to replace, so the form is
+   an ordinary post that reloads the page. Same forms either way — a field
+   worth correcting on one page is worth correcting on the other. #}
+{% set back = back | default('row') %}
+{%- macro fixform(endpoint, id) -%}
+{%- if back == 'pane' -%}
+hx-post="{{ url_for(endpoint, dispatch_id=id, next='pane') }}" hx-target="#detail-pane" hx-swap="outerHTML"
+{%- else -%}
+hx-post="{{ url_for(endpoint, dispatch_id=id) }}" hx-target="#row-{{ id }}" hx-swap="outerHTML"
+{%- endif -%}
+{%- endmacro -%}
+      {% for reason in r.hold_reasons %}
+        {% set fixable = 'no email address on file' in reason
+                      or "check the customer's name" in reason
+                      or 'invoice number could not be read' in reason
+                      or 'invoice total could not be read' in reason
+                      or 'invoice date could not be read' in reason
+                      or 'LR number is handwritten' in reason
+                      or 'courier could not be identified' in reason
+                      or 'number of boxes is not known' in reason
+                      or 'freight is not in the mail yet' in reason
+                      or 'dispatch date missing' in reason
+                      or 'check the dispatch date' in reason
+                      or 'LR number missing' in reason
+                      or ('quantity could not be read' in reason and items is defined) %}
+        <li class="{{ 'fixable' if fixable }}">
+          <span title="{{ reason }}">{{ reason | short_reason }}</span>
+          {% if 'no email address on file' in reason %}
+            <form {{ fixform('customer_email', r.id) }}>
+              <input type="email" name="email" placeholder="email address" required>
+              <button class="btn btn-small" type="submit">Save</button>
+            </form>
+          {% elif "check the customer's name" in reason %}
+            <form {{ fixform('customer_email', r.id) }}>
+              <input type="text" name="name" value="{{ d.customer_book_name }}"
+                     placeholder="customer name as it should read" required>
+              <button class="btn btn-small" type="submit">Save</button>
+            </form>
+          {% elif 'invoice number could not be read' in reason %}
+            <form {{ fixform('save_typed', r.id) }}>
+              <input type="text" name="invoice_no" placeholder="FR 262702382" required>
+              <button class="btn btn-small" type="submit">Save</button>
+            </form>
+          {% elif 'invoice total could not be read' in reason %}
+            <form {{ fixform('save_typed', r.id) }}>
+              <input type="text" name="invoice_total" placeholder="109950.04" required>
+              <button class="btn btn-small" type="submit">Save</button>
+            </form>
+          {% elif 'courier could not be identified' in reason %}
+            {# Pick from the list or type a new one. Nothing is chosen for the
+               operator — the name read off the docket, if any, is filled in
+               to confirm, never saved on its own. Saving teaches the app: the
+               next docket from them is recognised. #}
+            <form {{ fixform('save_typed', r.id) }}>
+              <input type="text" name="courier_name" list="couriers-{{ r.id }}" class="wanted"
+                     value="{{ r.courier_guess or '' }}" autocomplete="off"
+                     placeholder="Please select or enter the courier name" required>
+              <datalist id="couriers-{{ r.id }}">
+                {% for name in COURIER_NAMES + learned_couriers() %}
+                  <option value="{{ name }}"></option>
+                {% endfor %}
+              </datalist>
+              <button class="btn btn-small" type="submit">Save</button>
+            </form>
+          {% elif 'LR number is handwritten' in reason %}
+            <form {{ fixform('save_field', r.id) }}>
+              <input type="text" name="lr_number" value="{{ r.lr_guess }}"
+                     class="{{ 'guessed' if r.lr_guess_trusted else 'wanted' }}"
+                     placeholder="read it off the scan" required>
+              <button class="btn btn-small" type="submit">Save</button>
+            </form>
+            {% if r.lr_guess and r.lr_guess_trusted %}
+              <span class="guess-note">read off the handwriting — check the digits</span>
+            {% elif r.lr_guess %}
+              <span class="guess-bad">this reading does not look like a waybill
+                number — type it from the scan</span>
+            {% elif r.lr_is_handwritten %}
+              <span class="guess-bad">nothing legible at the top of the invoice</span>
+            {% endif %}
+          {% elif 'invoice date could not be read' in reason %}
+            <form {{ fixform('save_typed', r.id) }}>
+              <input type="date" name="invoice_date" required>
+              <button class="btn btn-small" type="submit">Save</button>
+            </form>
+          {% elif 'freight is not in the mail yet' in reason %}
+            {% if back == 'pane' %}
+              <button type="button" class="btn btn-small" onclick="freightOpen()">🧮 Open Freight Calculator</button>
+            {% else %}
+              <a href="{{ url_for('queue', open=r.id) }}">open it on the queue and use the Freight Calculator →</a>
+            {% endif %}
+          {% elif 'number of boxes is not known' in reason %}
+            <form {{ fixform('save_typed', r.id) }}>
+              <input type="text" name="box_count" placeholder="e.g. 12" required>
+              <button class="btn btn-small" type="submit">Save</button>
+            </form>
+          {% elif 'dispatch date missing' in reason or 'check the dispatch date' in reason %}
+            <form {{ fixform('save_typed', r.id) }}>
+              <input type="date" name="dispatch_date" value="{{ d.dispatch_date }}" required>
+              <button class="btn btn-small" type="submit">Save</button>
+            </form>
+          {% elif 'LR number missing' in reason %}
+            <form {{ fixform('save_typed', r.id) }}>
+              <input type="text" name="lr_number" value="{{ d.lr_number or r.lr_guess }}"
+                     placeholder="read it off the courier's docket" required>
+              <button class="btn btn-small" type="submit">Save</button>
+            </form>
+          {% elif 'quantity could not be read' in reason and items is defined %}
+            {% for item in items if not item.quantity %}
+              <form {% if back == 'pane' %}hx-post="{{ url_for('save_item', dispatch_id=r.id, item_id=item.id, next='pane') }}" hx-target="#detail-pane" hx-swap="outerHTML"{% else %}method="post" action="{{ url_for('save_item', dispatch_id=r.id, item_id=item.id) }}"{% endif %}>
+                <input type="number" name="quantity" min="1" step="1"
+                       placeholder="qty of {{ item.item_name }}" required style="max-width:190px">
+                <button class="btn btn-small" type="submit">Save</button>
+              </form>
+            {% endfor %}
+          {% elif 'not categorised' in reason %}
+            <span class="hint">pick its Category in Items below — it is remembered for next time</span>
+          {% elif 'courier rate table' in reason %}
+            <a href="{{ url_for('settings') }}">settings →</a>
+          {% endif %}
+        </li>
+      {% endfor %}

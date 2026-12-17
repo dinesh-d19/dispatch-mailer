@@ -1,0 +1,25 @@
+# Installed by deploy/install.sh, which fills in __APP_DIR__ and __APP_USER__.
+[Unit]
+Description=MailStream Logistics
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=__APP_USER__
+Group=__APP_USER__
+WorkingDirectory=__APP_DIR__
+EnvironmentFile=-__APP_DIR__/.env
+ExecStart=__APP_DIR__/.venv/bin/gunicorn -c deploy/gunicorn.conf.py app:app
+Restart=always
+RestartSec=3
+
+# Only storage/ is writable: the database, uploads waiting to be mailed, the
+# session key and the secret shared with Gatepass.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=__APP_DIR__/storage
+
+[Install]
+WantedBy=multi-user.target

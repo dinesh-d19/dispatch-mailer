@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}MailStream Logistics - Sign in{% endblock %}
+{% block content %}
+{# A sign-in link from Gatepass that could not be used: expired, used twice,
+   not Gatepass's, or for somebody without MailStream access. #}
+<div class="gone-card">
+  <h1>Could not sign you in</h1>
+  <p>{{ reason[0] | upper }}{{ reason[1:] }}.</p>
+  <p>
+    <a class="btn btn-go" href="{{ chooser }}">Back to Gatepass</a>
+    <a class="btn btn-quiet" href="{{ login }}">Sign in again</a>
+  </p>
+</div>
+{% endblock %}

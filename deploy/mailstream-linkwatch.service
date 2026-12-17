@@ -1,0 +1,9 @@
+[Unit]
+Description=Keep MailStream reachable (app, office network, Funnel)
+After=network-online.target mailstream.service
+
+[Service]
+Type=oneshot
+ExecStart=__APP_DIR__/deploy/linkwatch.sh
+# A non-zero exit means "something was down" — already logged and repaired.
+SuccessExitStatus=1

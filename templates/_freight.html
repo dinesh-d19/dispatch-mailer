@@ -1,0 +1,85 @@
+{# The freight calculator, as a drawer. The formulas are total.xlsx's — see
+   freight.py — and the working is computed on the server, the same code that
+   writes the total into the mail, so the two can never disagree. #}
+<div class="fc-head">
+  <div>
+    <div class="fc-title">Freight calculator</div>
+    <div class="fc-for">
+      {% if d %}For {{ d.invoice_no or 'this dispatch' }} · {{ d.customer_name or 'no customer yet' }}
+      {% else %}No dispatch open — the figures start blank.{% endif %}
+    </div>
+  </div>
+  <button type="button" class="fc-close" onclick="freightClose()" aria-label="Close the calculator">✕</button>
+</div>
+
+{% for note in notes %}<p class="fc-note">{{ note }}</p>{% endfor %}
+
+<form id="freight-form" class="fc-form"
+      hx-post="{{ url_for('freight_calculate') }}" hx-target="#freight-result" hx-swap="outerHTML"
+      hx-trigger="input changed delay:250ms, change">
+  {# SM Express only: Delhivery's freight is typed straight into the mail's table. #}
+  <input type="hidden" name="courier" value="SM Express">
+  <p class="fc-courier"><strong>SM Express</strong></p>
+  <p class="hint fc-formula">weight × rate + 0.2% insurance on the invoice, + 18% GST</p>
+
+  {# The destination: a search box over the office's list of cities, which is
+     kept in Settings. The chosen city goes in the hidden "city" field, exactly
+     as the old drop-down sent it; the rest is only how it is picked. #}
+  {% set chosen = cities | selectattr('name', 'equalto', inputs.city) | selectattr('courier', 'equalto', inputs.courier) | first %}
+  <div class="fc-field">
+    <span id="fc-city-label">Destination city</span>
+    <div class="cb" id="city-combo">
+      <input type="hidden" name="city" value="{{ inputs.city }}">
+      <button type="button" class="cb-box" id="city-box" onclick="cityToggle()"
+              aria-haspopup="listbox" aria-expanded="false" aria-labelledby="fc-city-label city-box-text">
+        <span class="cb-text {{ '' if chosen else 'is-empty' }}" id="city-box-text">
+          {%- if chosen -%}
+            <b>{{ chosen.label }}</b>{% if chosen.state %}<span class="cb-sub">{{ chosen.state }}</span>{% endif %}
+          {%- else -%}Choose a city — or type the rate below{%- endif -%}
+        </span>
+        <span class="cb-caret" aria-hidden="true">▾</span>
+      </button>
+      <div class="cb-pop" id="city-pop" hidden>
+        <input type="search" class="cb-search" id="city-search" placeholder="Search cities…"
+               autocomplete="off" role="combobox" aria-controls="city-list" aria-expanded="true"
+               aria-autocomplete="list" aria-label="Search cities"
+               oninput="cityRender()" onkeydown="cityKey(event)">
+        <ul class="cb-list" id="city-list" role="listbox" aria-labelledby="fc-city-label"></ul>
+        <a class="cb-manage" href="{{ url_for('settings') }}#cities">Add or edit cities in Settings →</a>
+      </div>
+    </div>
+    <script type="application/json" id="city-data">{{ cities | tojson }}</script>
+  </div>
+  <fieldset class="fc-seg fc-mode" aria-label="Mode">
+    {% for mode in ['road', 'air'] %}
+      <label class="{{ 'on' if inputs.mode == mode }}">
+        <input type="radio" name="mode" value="{{ mode }}" {{ 'checked' if inputs.mode == mode }}
+               onchange="freightMode(this)"> {{ mode.title() }}</label>
+    {% endfor %}
+  </fieldset>
+
+  <div class="fc-grid">
+    <label class="fc-field">Charge weight (kg)
+      <input type="text" name="weight" inputmode="decimal" value="{{ inputs.weight }}" placeholder="e.g. 82"></label>
+    <label class="fc-field">Freight rate (₹/kg)
+      <input type="text" name="rate" inputmode="decimal" value="{{ inputs.rate }}" placeholder="from the city, or type"></label>
+  </div>
+  <label class="fc-field">Invoice amount (₹)
+    <input type="text" name="invoice" inputmode="decimal" value="{{ inputs.invoice }}" placeholder="e.g. 107965"></label>
+
+  {% include "_freight_result.html" %}
+
+  {% if d and d.status != 'sent' and may_apply %}
+    <button type="button" class="fc-apply"
+            hx-post="{{ url_for('apply_freight', dispatch_id=d.id, next='pane') }}"
+            hx-include="#freight-form" hx-target="#detail-pane" hx-swap="outerHTML"
+            hx-on::after-request="if (event.detail.successful) freightApplied()">
+      Apply &amp; Update Freight in Mail</button>
+    <p class="hint fc-applyhint">Puts the total into the mail's “Freight Charges (To Be Paid To
+      Logistics Partner)” row — and adds the row if the mail has none.</p>
+  {% elif d %}
+    <p class="hint">This dispatch has been sent; its mail cannot change.</p>
+  {% else %}
+    <p class="hint">Open a dispatch in the queue to put a total into its mail.</p>
+  {% endif %}
+</form>

@@ -1,0 +1,271 @@
+{% extends "base.html" %}
+{% block title %}MailStream Logistics - Customers{% endblock %}
+{% block bodyclass %}app-page{% endblock %}
+{% block content %}
+
+{# Addresses as chips: Enter or a comma adds one, × removes it, and the box
+   grows down a line as they fill it. The hidden field is what the row's form
+   sends — it belongs to that form by its form= attribute, since a <form>
+   cannot wrap a table row. #}
+{%- macro tagbox(form_id, name, value, placeholder, label) -%}
+  {% set addrs = value | replace(';', ',') | replace('\n', ',') %}
+  <div class="tagbox" onclick="this.querySelector('.tag-input') && this.querySelector('.tag-input').focus()">
+    {% for a in addrs.split(',') if a.strip() %}
+      <span class="tag-chip" data-value="{{ a.strip() }}">{{ a.strip() }}<button type="button" class="chip-x"
+            aria-label="Remove {{ a.strip() }}">×</button></span>
+    {% endfor %}
+    <input type="text" class="tag-input" inputmode="email" autocomplete="off"
+           placeholder="{{ placeholder if not addrs.strip() else 'add…' }}" aria-label="Add {{ label }}">
+    <input type="hidden" name="{{ name }}" value="{{ addrs.split(',') | map('trim') | select | join(', ') }}"
+           form="{{ form_id }}">
+  </div>
+{%- endmacro -%}
+
+{# Full width like the queue (8 Dec 2026): the white bar carries the title,
+   search, sort and Add; a filter beneath it, as the queue has its views. #}
+{% set n_stub = rows | selectattr('is_stub') | list | length %}
+<header class="pg-bar">
+  <div class="pg-top">
+    <div class="pg-title">
+      <span class="pg-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"
+             stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/>
+          <circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+      </span>
+      <div class="pg-name">
+        <nav class="crumb" aria-label="Breadcrumb"><a href="{{ url_for('queue') }}">MailStream Logistics</a><span aria-hidden="true">›</span><span aria-current="page">Customers</span></nav>
+        <h1>Customer Master <span class="pg-count cm-count">{{ rows | length }}</span></h1>
+      </div>
+    </div>
+    <span class="pg-spring"></span>
+    <form class="cm-tools" method="get" action="{{ url_for('customers') }}" role="search">
+      <label class="pg-search">
+        <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input type="search" name="q" value="{{ q }}" class="cm-search" id="cm-search"
+               placeholder="Search name or email" aria-label="Search customers" autocomplete="off">
+      </label>
+      <select name="sort" class="cm-sort" aria-label="Sort customers" onchange="this.form.submit()">
+        {% for key, label in sorts %}
+          <option value="{{ key }}" {{ 'selected' if sort == key }}>{{ label }}</option>
+        {% endfor %}
+      </select>
+      <button type="button" class="btn btn-go cm-add" onclick="cmAddOpen()">+ Add Customer</button>
+    </form>
+  </div>
+  <div class="seg"><div class="seg-track" role="group" aria-label="Show">
+    <button type="button" class="sg sg-all on" data-show="" aria-pressed="true"><span>All</span><span class="n">{{ rows | length }}</span></button>
+    <button type="button" class="sg sg-amber" data-show="stub" aria-pressed="false"><span>Needs an email</span><span class="n">{{ n_stub }}</span></button>
+    <button type="button" class="sg sg-green" data-show="ok" aria-pressed="false"><span>Has an email</span><span class="n">{{ rows | length - n_stub }}</span></button>
+    </div>
+    {% if n_stub %}<span class="seg-note">A customer with no email holds its dispatches in the queue.</span>{% endif %}
+  </div>
+</header>
+
+<div class="pg-body">
+{# Each row reads as a line of the book; Edit (or a double click) opens it
+   for changes, Save or Cancel closes it. The Contact column was taken off
+   (8 Dec 2026); a saved contact name is kept and still greets the mail. #}
+{%- macro chips(value, empty) -%}
+  {% set addrs = (value or '') | replace(';', ',') | replace('\n', ',') %}
+  {% set list = addrs.split(',') | map('trim') | select | list %}
+  {% if list %}<span class="cm-chips">{% for a in list %}<span class="cm-mail" title="{{ a }}">{{ a }}</span>{% endfor %}</span>
+  {% else %}{{ empty }}{% endif %}
+{%- endmacro -%}
+{% set pencil %}<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>{% endset %}
+<div class="card cm-card">
+  <table class="cm-table">
+    <thead>
+      <tr><th>Customer</th><th>Email</th><th>CC</th><th>Status</th><th class="cm-acts"><span class="sr-only">Actions</span></th></tr>
+    </thead>
+    <tbody>
+      <tr class="cm-row cm-new is-editing" id="cm-new" {{ '' if adding else 'hidden' }}>
+        <td>
+          <form id="cm-add-form" method="post" action="{{ url_for('add_customer', q=q or None, sort=sort) }}"></form>
+          <div class="cm-namebox">
+            <span class="cm-av cm-av-new" aria-hidden="true">+</span>
+            <div class="cm-namecol">
+              <input type="text" name="name" form="cm-add-form" placeholder="Customer name, as on the invoice"
+                     aria-label="Customer name" required>
+              <span class="cm-since">New customer</span>
+            </div>
+          </div>
+        </td>
+        <td>{{ tagbox('cm-add-form', 'email', '', 'add an address', 'email address') }}</td>
+        <td>{{ tagbox('cm-add-form', 'cc_emails', '', 'optional', 'CC address') }}</td>
+        <td></td>
+        <td class="cm-acts">
+          <button class="btn btn-small btn-go cm-save" type="submit" form="cm-add-form">Add</button>
+          <button class="cm-cancel" type="button" onclick="cmAddClose()">Cancel</button>
+        </td>
+      </tr>
+      {% for c in rows %}
+        {% set fid = 'cm-' ~ c.id %}
+        <tr class="cm-row {{ 'is-stub' if c.is_stub }}" data-kind="{{ 'stub' if c.is_stub else 'ok' }}"
+            data-search="{{ (c.name ~ ' ' ~ c.email ~ ' ' ~ c.cc_emails ~ ' ' ~ c.contact_name) | lower }}">
+          <td class="cm-who">
+            <form id="{{ fid }}" method="post"
+                  action="{{ url_for('save_customer_row', customer_id=c.id, q=q or None, sort=sort) }}"></form>
+            <div class="cm-namebox">
+              <span class="cm-av" aria-hidden="true">{{ (c.name.split()[:2] | map('first') | join | upper) or '··' }}</span>
+              <div class="cm-namecol">
+                <span class="cm-view cm-name">{{ c.name }}</span>
+                <input class="cm-edit" type="text" name="name" value="{{ c.name }}" form="{{ fid }}" aria-label="Customer name">
+                {% set since = stamp_out(c.created_at).split(' ')[0] if c.created_at else '' %}
+                <span class="cm-since">{% if since %}Added {{ since }}{% else %}Customer{% endif %}</span>
+              </div>
+            </div>
+          </td>
+          <td>
+            <div class="cm-view">{% if c.email and c.email.strip() %}{{ chips(c.email, '') }}{% else %}<button type="button" class="cm-addmail" onclick="cmEdit(this, 'email')">+ Add email</button>{% endif %}</div>
+            <div class="cm-edit">{{ tagbox(fid, 'email', c.email, 'add an address', 'email address') }}</div>
+          </td>
+          <td>
+            <div class="cm-view">{{ chips(c.cc_emails, '<span class="cm-none">—</span>' | safe) }}</div>
+            <div class="cm-edit">{{ tagbox(fid, 'cc_emails', c.cc_emails, 'optional', 'CC address') }}</div>
+          </td>
+          <td>
+            {% if c.is_stub %}<span class="cm-status cm-status-stub" title="needs an email — its dispatches are held">Needs an email</span>
+            {% else %}<span class="cm-status cm-status-ok">Active</span>{% endif %}
+          </td>
+          <td class="cm-acts">
+            <span class="cm-view">
+              <button type="button" class="cm-icon" onclick="cmEdit(this)" title="Edit {{ c.name }}" aria-label="Edit {{ c.name }}">{{ pencil | safe }}</button>
+            </span>
+            <span class="cm-edit">
+              <button class="btn btn-small cm-save" type="submit" form="{{ fid }}">Save</button>
+              <button class="cm-cancel" type="button" onclick="cmCancel(this)">Cancel</button>
+            </span>
+            <form class="cm-delete" method="post"
+                  action="{{ url_for('delete_customer_row', customer_id=c.id, q=q or None, sort=sort) }}">
+              <button type="button" class="cm-bin cm-icon" data-name="{{ c.name }}" onclick="cmDeleteAsk(this)"
+                      title="Delete {{ c.name }}" aria-label="Delete {{ c.name }}">
+                <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor"
+                     stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/></svg>
+              </button>
+            </form>
+          </td>
+        </tr>
+      {% else %}
+        <tr><td colspan="5" class="cm-empty">
+          {% if q %}No customer matches “{{ q }}”.{% else %}No customers yet — they are added as invoices arrive.{% endif %}
+        </td></tr>
+      {% endfor %}
+      <tr class="cm-nomatch" hidden><td colspan="5" class="cm-empty">No customer matches.</td></tr>
+    </tbody>
+  </table>
+</div>
+</div>
+
+{# Asked before a customer is deleted: it cannot be undone. #}
+<div class="mp-backdrop" id="cm-del-backdrop" hidden onclick="cmDeleteClose()"></div>
+<div class="unsaved-modal" id="cm-del-modal" role="alertdialog" aria-modal="true"
+     aria-labelledby="cm-del-title" aria-describedby="cm-del-text" hidden>
+  <h3 id="cm-del-title">Delete customer</h3>
+  <p id="cm-del-text"></p>
+  <div class="unsaved-acts">
+    <button type="button" class="btn btn-quiet btn-small" onclick="cmDeleteClose()">Cancel</button>
+    <button type="button" class="btn btn-small btn-danger" id="cm-del-go">Delete</button>
+  </div>
+</div>
+
+<script>
+  var cmDeleteForm = null;
+  function cmDeleteAsk(button) {
+    cmDeleteForm = button.closest('form');
+    document.getElementById('cm-del-text').textContent =
+      'Are you sure you want to delete ' + button.dataset.name + '?';
+    document.getElementById('cm-del-backdrop').hidden = false;
+    document.getElementById('cm-del-modal').hidden = false;
+    document.getElementById('cm-del-go').focus();
+  }
+  function cmDeleteClose() {
+    cmDeleteForm = null;
+    document.getElementById('cm-del-backdrop').hidden = true;
+    document.getElementById('cm-del-modal').hidden = true;
+  }
+  document.getElementById('cm-del-go').addEventListener('click', function () {
+    if (cmDeleteForm) cmDeleteForm.submit();
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && !document.getElementById('cm-del-modal').hidden) cmDeleteClose();
+  });
+
+  // Search as you type: rows that do not match step aside; Enter searches
+  // properly (and keeps the search in the address).
+  (function () {
+    var box = document.getElementById('cm-search');
+    var rows = Array.prototype.slice.call(document.querySelectorAll('.cm-row[data-search]'));
+    var none = document.querySelector('.cm-nomatch');
+    var show = '';
+    function apply() {
+      var q = box.value.trim().toLowerCase(), shown = 0;
+      rows.forEach(function (r) {
+        var hit = (!show || r.dataset.kind === show) && (!q || r.dataset.search.indexOf(q) >= 0);
+        r.hidden = !hit;
+        if (hit) shown++;
+      });
+      none.hidden = shown > 0 || !rows.length;
+    }
+    box.addEventListener('input', apply);
+    document.querySelectorAll('.seg .sg').forEach(function (b) {
+      b.addEventListener('click', function () {
+        document.querySelectorAll('.seg .sg').forEach(function (o) { o.classList.remove('on'); o.setAttribute('aria-pressed', 'false'); });
+        b.classList.add('on'); b.setAttribute('aria-pressed', 'true');
+        show = b.dataset.show; apply();
+      });
+    });
+  })();
+
+  // A row with unsaved changes says so: its Save button lights up.
+  function cmDirty(el) {
+    var row = el.closest('.cm-row');
+    if (row) row.classList.add('is-dirty');
+  }
+  document.addEventListener('input', function (e) { if (e.target.closest('.cm-table')) cmDirty(e.target); });
+  document.addEventListener('change', function (e) { if (e.target.closest('.cm-table')) cmDirty(e.target); });
+  document.addEventListener('tags-changed', function (e) { cmDirty(e.target); });
+
+  // Edit opens a row for changes; Cancel puts it back exactly as it was.
+  function cmEdit(el, focus) {
+    var row = el.closest('.cm-row');
+    if (!row.classList.contains('is-editing')) {
+      row._was = row.innerHTML;
+      row.classList.add('is-editing');
+    }
+    var target = focus === 'email' ? row.querySelector('.cm-edit .tag-input') : row.querySelector('input[name=name]');
+    if (target) target.focus();
+  }
+  function cmCancel(el) {
+    var row = el.closest('.cm-row');
+    if (row._was != null) row.innerHTML = row._was;
+    row._was = null;
+    row.classList.remove('is-editing', 'is-dirty');
+  }
+  document.addEventListener('dblclick', function (e) {
+    var row = e.target.closest('.cm-row[data-search]');
+    if (row && !row.classList.contains('is-editing') && !e.target.closest('button, input, select')) cmEdit(row);
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape' || !document.getElementById('cm-del-modal').hidden) return;
+    var row = e.target.closest && e.target.closest('.cm-row.is-editing[data-search]');
+    if (row) cmCancel(row);
+  });
+
+  function cmAddOpen() {
+    var row = document.getElementById('cm-new');
+    row.hidden = false;
+    row.querySelector('input[name=name]').focus();
+  }
+  function cmAddClose() { document.getElementById('cm-new').hidden = true; }
+</script>
+<script>
+  // The table's header sticks just under the page's bar, however tall it is.
+  (function () {
+    var bar = document.querySelector('.pg-bar');
+    function fit() { document.documentElement.style.setProperty('--pg-bar-h', (bar && getComputedStyle(bar).position === 'sticky' ? bar.offsetHeight : 0) + 'px'); }
+    fit(); window.addEventListener('resize', fit);
+  })();
+</script>
+{% endblock %}

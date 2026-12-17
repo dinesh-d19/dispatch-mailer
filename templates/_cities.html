@@ -1,0 +1,98 @@
+{# Destination Cities Master — the list the Freight Calculator offers.
+
+   Every change saves at once and answers with this whole card, redrawn from
+   the database, so what is on screen is always what is stored. There is no
+   <form> here: the rows are table rows, and each Save sends the row it sits
+   in (hx-include="closest tr"). Enter saves a row, Escape abandons it. #}
+{%- macro edit_row(city, v) -%}
+  <tr class="city-edit" onkeydown="if (event.key === 'Enter') { event.preventDefault(); this.querySelector('.city-save').click(); } else if (event.key === 'Escape') { this.querySelector('.city-cancel').click(); }">
+    <td><input type="text" name="name" value="{{ (v.name or '') | title }}" placeholder="e.g. Mysuru"
+               aria-label="City name" autofocus required></td>
+    <td><input type="text" name="state" value="{{ v.state or '' }}" placeholder="e.g. Karnataka"
+               aria-label="State or region"></td>
+    <td><select name="courier" aria-label="Courier partner">
+          {% for name in couriers %}
+            <option value="{{ name }}" {{ 'selected' if (v.courier or 'SM Express') == name }}>{{ name }}</option>
+          {% endfor %}
+        </select></td>
+    <td class="num"><input type="text" name="road_rate" value="{{ v.road_rate or '' }}" inputmode="decimal"
+                           placeholder="—" aria-label="Road rate, rupees per kg"></td>
+    <td class="num"><input type="text" name="air_rate" value="{{ v.air_rate or '' }}" inputmode="decimal"
+                           placeholder="—" aria-label="Air rate, rupees per kg"></td>
+    <td class="acts">
+      <button type="button" class="btn btn-small city-save"
+              hx-post="{{ url_for('save_city', city_id=city.id) if city else url_for('add_city') }}"
+              hx-include="closest tr" hx-target="#cities" hx-swap="outerHTML">Save</button>
+      <button type="button" class="linkbtn city-cancel"
+              hx-get="{{ url_for('cities_card') }}" hx-target="#cities" hx-swap="outerHTML">Cancel</button>
+    </td>
+  </tr>
+{%- endmacro -%}
+
+{# Folded to its heading until opened; open again whenever it is redrawn after
+   something was done in it, so an edit never snaps it shut. #}
+<details class="card cities-card st-acc" id="cities" {{ 'open' if cities_open | default(false) }}>
+  <summary class="st-acc-head">
+    <span class="st-acc-icon" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"
+           stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/>
+        <circle cx="12" cy="9.5" r="2.5"/></svg></span>
+    <span class="st-acc-title">Destination Cities Master
+      <span class="st-acc-meta">{{ cities | length }} cit{{ 'y' if cities | length == 1 else 'ies' }} configured</span></span>
+    <span class="st-chevron" aria-hidden="true"></span>
+  </summary>
+  <div class="st-acc-body">
+  <div class="cities-head">
+    <p class="hint">The cities, and their ₹/kg rates, that the Freight Calculator offers.
+      A change here saves at once, and is in the calculator the next time it is opened.</p>
+    {% if not adding %}
+      <button type="button" class="btn btn-add"
+              hx-get="{{ url_for('cities_card', add=1) }}" hx-target="#cities" hx-swap="outerHTML">
+        <span aria-hidden="true">＋</span> Add Destination City</button>
+    {% endif %}
+  </div>
+
+  {% if error %}<p class="cities-error" role="alert">{{ error }}</p>{% endif %}
+
+  <div class="cities-scroll">
+    <table class="cities">
+      <thead>
+        <tr>
+          <th>City Name</th><th>State / Region</th><th>Courier Partner</th>
+          <th class="num">Road Rate (₹/kg)</th><th class="num">Air Rate (₹/kg)</th>
+          <th class="acts">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% if adding %}{{ edit_row(None, typed) }}{% endif %}
+        {% for c in cities %}
+          {% if editing == c.id %}
+            {{ edit_row(c, typed if error else c) }}
+          {% else %}
+            <tr>
+              <td class="city-name">{{ c.name | title }}</td>
+              <td>{{ c.state or '—' }}</td>
+              <td><span class="city-courier">{{ c.courier }}</span></td>
+              <td class="num">{{ ('₹' ~ c.road_rate) if c.road_rate else '—' }}</td>
+              <td class="num">{{ ('₹' ~ c.air_rate) if c.air_rate else '—' }}</td>
+              <td class="acts">
+                <button type="button" class="linkbtn"
+                        hx-get="{{ url_for('cities_card', edit=c.id) }}" hx-target="#cities" hx-swap="outerHTML"
+                        aria-label="Edit {{ c.name | title }}">Edit</button>
+                <button type="button" class="linkbtn city-delete"
+                        hx-post="{{ url_for('delete_city', city_id=c.id) }}" hx-target="#cities" hx-swap="outerHTML"
+                        hx-confirm="Delete {{ c.name | title }} ({{ c.courier }}) from the list of cities?"
+                        aria-label="Delete {{ c.name | title }}">Delete</button>
+              </td>
+            </tr>
+          {% endif %}
+        {% else %}
+          {% if not adding %}
+            <tr><td colspan="6" class="hint">No cities yet — add the first one.</td></tr>
+          {% endif %}
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  </div>
+</details>

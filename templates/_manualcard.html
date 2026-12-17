@@ -1,0 +1,34 @@
+{# A mail written by hand: in the place where a scanned dispatch shows what
+   was read from its documents, who it is for and what goes with it. Each box
+   saves when it is left; a file saves the moment it is chosen or dropped. #}
+<div class="readout manual-card">
+  <div class="readout-head">Manual mail
+    <span class="hint" style="font-weight:400">— written here, with no invoice behind it</span></div>
+  {% if error %}<p class="manual-error" role="alert">{{ error }}</p>{% endif %}
+
+  <div class="manual-grid">
+    <label class="manual-field">Customer
+      <input type="text" name="customer_name" list="cust-names-{{ r.id }}" autocomplete="off"
+             value="{{ d.customer_name or '' }}" placeholder="Type a name, or pick one from the Customer Master"
+             {{ 'disabled' if d.status == 'sent' }}
+             hx-post="{{ url_for('save_manual', dispatch_id=r.id, next='pane', status=status, q=search or None) }}"
+             hx-trigger="change" hx-target="#detail-pane" hx-swap="outerHTML">
+      <datalist id="cust-names-{{ r.id }}">
+        {% for n in customer_names %}<option value="{{ n }}"></option>{% endfor %}
+      </datalist>
+      <span class="hint">
+        {% if customer %}From the Customer Master — their addresses fill To and CC.
+        {% elif d.customer_name %}Not in the Customer Master — type the addresses in To.
+        {% else %}Picking a saved customer fills in their addresses.{% endif %}
+      </span>
+    </label>
+    <label class="manual-field">Reference
+      <input type="text" name="invoice_no" value="{{ d.invoice_no or '' }}"
+             placeholder="optional — an invoice or order number" {{ 'disabled' if d.status == 'sent' }}
+             hx-post="{{ url_for('save_manual', dispatch_id=r.id, next='pane', status=status, q=search or None) }}"
+             hx-trigger="change" hx-target="#detail-pane" hx-swap="outerHTML">
+    </label>
+  </div>
+
+  {# Its files are attached on the mail itself, in the Attachments strip. #}
+</div>

@@ -1,0 +1,14 @@
+{# The working, line by line, as the spreadsheet lays it out. #}
+<div id="freight-result">
+  {% if lines %}
+    <table class="fc-lines">
+      {% for label, amount in lines %}
+        <tr class="{{ 'fc-sub' if label == 'Pre-total' }}"><td>{{ label }}</td><td>₹{{ amount }}</td></tr>
+      {% endfor %}
+      <tr class="fc-total"><td>Total freight</td><td>₹{{ total }}</td></tr>
+    </table>
+    <div class="fc-mailvalue">In the mail: <strong>{{ mail_value }}</strong></div>
+  {% else %}
+    <p class="hint fc-waiting">Fill in the weight, the rate and the invoice amount to see the working.</p>
+  {% endif %}
+</div>

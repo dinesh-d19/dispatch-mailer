@@ -1,0 +1,556 @@
+{% extends "base.html" %}
+{% block title %}MailStream Logistics{% endblock %}
+{# The queue fills the window: the list and the dispatch in hand scroll
+   independently, and the line about whether anything can be sent is pinned to
+   the foot of the screen where it cannot be scrolled away from. #}
+{% block bodyclass %}app-full{% endblock %}
+{% block content %}
+<div class="console">
+
+  {# One strip above both panels. Nothing in it changes when a different
+     dispatch is opened, so its height never moves under the reader. #}
+  <div class="toolbar">
+  <div class="console-top">
+    {# The name, with a letter streaming into its envelope as the page opens
+       (and again on hover). Still for anyone who asked for less motion. #}
+    <h1 class="console-title ms-brand intro" onmouseenter="brandReplay(this)">
+      <span class="ms-mark" aria-hidden="true">
+        <svg viewBox="0 0 40 40" width="34" height="34">
+          <g class="bm-lines" stroke-linecap="round">
+            <path d="M5 16h7"/><path d="M3 21h9"/><path d="M6 26h6"/>
+          </g>
+          <g class="bm-mail">
+            <rect x="14" y="12" width="21" height="16" rx="3"/>
+            <path class="bm-flap" d="M15 14l9.5 7.2L34 14"/>
+          </g>
+          <circle class="bm-dot" cx="34" cy="12" r="3.2"/>
+        </svg>
+      </span>
+      <span class="ms-word">Mail<b>Stream</b></span>
+      <span class="ms-sub">Logistics</span>
+    </h1>
+
+    <span class="ftabs-spring"></span>
+
+    {# Search: an icon until it is wanted. It opens on click or on "/", closes
+       on Esc or ×, and stays open while a search is in force. #}
+    <form method="get" action="{{ url_for('queue') }}" role="search"
+          class="qsearch {{ 'open' if search }}" id="qsearch">
+      <input type="hidden" name="status" value="{{ status }}">
+      <button type="button" class="qs-icon" aria-label="Search invoices, customers or LRs"
+              aria-controls="qsearch-input" aria-expanded="{{ 'true' if search else 'false' }}"
+              onclick="qsearchOpen()" title="Search ( / )">
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor"
+             stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      </button>
+      <input type="search" name="q" id="qsearch-input" value="{{ search }}"
+             placeholder="Invoice, customer or LR…" autocomplete="off"
+             {{ '' if search else 'tabindex=-1' }}>
+      <button type="button" class="qs-close" aria-label="Close search" onclick="qsearchClose()"
+              {{ '' if search else 'tabindex=-1' }}>
+        <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor"
+             stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </form>
+
+    {# Top right: the calculator and a mail written by hand. #}
+    <button type="button" class="fc-trigger" onclick="freightOpen()"
+            aria-haspopup="dialog" aria-controls="freight-drawer">
+      <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor"
+           stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="2" width="16" height="20" rx="2"/><path d="M8 6h8"/>
+        <path d="M8 10h.01M12 10h.01M16 10h.01M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01M16 18h.01"/></svg>
+      Freight Calculator</button>
+    {# A mail written by hand, without an invoice. #}
+    <form method="post" action="{{ url_for('new_manual_dispatch') }}" class="new-mail-form">
+      <button type="submit" class="new-mail" title="Write a dispatch mail by hand, without an invoice">
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M22 13V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h8"/><path d="m22 7-10 5L2 7"/>
+          <path d="M19 16v6M16 19h6"/></svg>
+        Create New Mail</button>
+    </form>
+  </div>
+
+  <div class="ftabs">
+    {# Three views, in the order the work goes: still to do, ready, gone.
+       Held and All were dropped (8 Dec 2026): everything held is in Open, and
+       a link straight to one dispatch still opens it from anywhere. #}
+    {% set qt_icons = {
+      'open': '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
+      'ready': '<circle cx="12" cy="12" r="9"/><path d="m8.5 12.5 2.3 2.3 4.7-5"/>',
+      'sent': '<path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4 20-7z"/>',
+      'cancelled': '<circle cx="12" cy="12" r="9"/><path d="m15 9-6 6M9 9l6 6"/>' } %}
+    <nav id="queue-tabs" class="ftabs-links qtabs" aria-label="Queue views">
+    {% for key, label in [('open', 'Open'), ('ready', 'Ready'), ('sent', 'Sent')]
+           + ([('cancelled', 'Cancelled')] if tab_counts.cancelled else []) %}
+      <a class="qt qt-{{ key }} {{ 'on' if status == key }} {{ 'has-any' if tab_counts[key] }}"
+         href="{{ url_for('queue', status=key, q=search or None) }}"
+         {% if status == key %}aria-current="page"{% endif %}>
+        <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{{ qt_icons[key] | safe }}</svg>
+        <span class="qt-label">{{ label }}</span><span class="n">{{ tab_counts[key] }}</span>
+      </a>
+    {% endfor %}
+    </nav>
+
+    {# The invoice drop, right beside the pills, big enough to aim at. #}
+    <form class="drop-form" method="post" action="{{ url_for('upload') }}" enctype="multipart/form-data">
+      <label class="dropzone slim upload-pill" id="dropzone">
+        <svg class="dz-cloud" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none"
+             stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M16 16l-4-4-4 4"/><path d="M12 12v9"/>
+          <path d="M20.39 18.39A5 5 0 0 0 18 9h-1.26A8 8 0 1 0 3 16.3"/><path d="M16 16l-4-4-4 4"/></svg>
+        <span class="dz-idle"><strong>Drop today's invoices</strong> <span class="dz-or">— or click to choose</span></span>
+        <span class="dz-active" aria-hidden="true"><strong>Release to upload</strong> — the invoices are read at once</span>
+        <input type="file" name="invoices" accept=".pdf" multiple>
+      </label>
+    </form>
+
+
+  </div>
+
+  </div>
+
+  {% if rows %}
+    <div class="panes">
+
+      <section class="pane listpane">
+        <div class="pane-head" id="list-head">
+          {{ rows | length }} dispatch{{ '' if rows | length == 1 else 'es' }}
+          <span style="flex:1"></span>
+          {# Clear all hides behind the held count: it empties the queue, so it
+             is there only when somebody reaches for it. #}
+          <span class="held-wrap" tabindex="-1">
+            {% if clearable %}
+              <form class="clear-all" method="post" action="{{ url_for('clear_queue') }}"
+                    onsubmit="return confirm('Clear all {{ clearable }} dispatch{{ '' if clearable == 1 else 'es' }} waiting in the queue?\n\nThey are deleted with their files — not kept. Sent mails stay.')">
+                <button type="submit" title="Remove every dispatch still waiting in the queue">Clear all</button>
+              </form>
+            {% endif %}
+            <span class="held-count">{{ counts.held }} held</span>
+          </span>
+        </div>
+        <div class="dlist" id="dispatch-list">
+          {% for r in rows %}{% include "_ditem.html" %}{% endfor %}
+          {% if older_sent %}
+            {# Only the most recent sent mail is drawn; the rest is a search away. #}
+            <div class="dlist-more">{{ older_sent }} older sent mail{{ '' if older_sent == 1 else 's' }} not shown —
+              search by invoice, customer or LR to find one.</div>
+          {% endif %}
+        </div>
+      </section>
+
+      {% if selected %}
+        {# Swaps itself for the real pane the moment the page lands, so the
+           first paint is not held up behind building a mail. #}
+        <section class="pane" id="detail-pane"
+                 hx-get="{{ url_for('pane', dispatch_id=selected, status=status, q=search or None) }}"
+                 hx-trigger="load" hx-swap="outerHTML">
+          <div class="dempty">Loading…</div>
+        </section>
+      {% else %}
+        <section class="pane" id="detail-pane">
+          <div class="dempty">Pick a dispatch on the left.</div>
+        </section>
+      {% endif %}
+
+    </div>
+  {% else %}
+    <div class="card empty-queue">
+      <div class="big">⤓</div>
+      {% if search %}
+        <p><strong>Nothing matches “{{ search }}”.</strong></p>
+        <p class="hint">Try another invoice number, customer or LR.</p>
+      {% elif status == 'ready' %}
+        <p><strong>Nothing ready to send.</strong></p>
+        <p class="hint">Dispatches move here once every detail is filled in.</p>
+      {% elif status == 'sent' %}
+        <p><strong>Nothing sent yet.</strong></p>
+        <p class="hint">Mails opened in Outlook show up here.</p>
+      {% else %}
+        <p><strong>Nothing in the queue.</strong></p>
+        <p class="hint">Drop today's invoice PDFs above and they will appear here.</p>
+      {% endif %}
+    </div>
+  {% endif %}
+
+</div>
+{# The calculator's drawer. Its contents are fetched each time it opens, filled
+   in from whichever dispatch is open in the pane — or blank if none is. #}
+{# Asked before Open in Outlook when an SM Express or Delhivery mail has no
+   freight (6 Oct 2026). A question, not a block: Proceed anyway opens it. #}
+<div class="mp-backdrop" id="freight-ask-backdrop" hidden></div>
+<div class="unsaved-modal" id="freight-ask" role="alertdialog" aria-modal="true"
+     aria-labelledby="freight-ask-title" aria-describedby="freight-ask-text" hidden>
+  <h3 id="freight-ask-title">No freight charges</h3>
+  <p id="freight-ask-text"></p>
+  <ul class="freight-ask-list" id="freight-ask-list" hidden></ul>
+  <div class="unsaved-acts">
+    <button type="button" class="btn btn-outline btn-small" data-freight-ask="back">Go Back / Add Freight</button>
+    <button type="button" class="btn btn-go btn-small" data-freight-ask="go">Proceed Anyway</button>
+  </div>
+</div>
+{# Asked when the dispatch details were changed and not saved, before anything
+   that would lose them: another dispatch, Open in Outlook, another page. #}
+<div class="mp-backdrop" id="unsaved-backdrop" hidden></div>
+<div class="unsaved-modal" id="unsaved-modal" role="alertdialog" aria-modal="true"
+     aria-labelledby="unsaved-title" aria-describedby="unsaved-text" hidden>
+  <h3 id="unsaved-title">Unsaved changes</h3>
+  <p id="unsaved-text">You have unsaved changes. Please save the details before proceeding.</p>
+  <div class="unsaved-acts">
+    <button type="button" class="btn btn-quiet btn-small" data-unsaved="stay">Keep editing</button>
+    <button type="button" class="btn btn-outline btn-small" data-unsaved="discard">Discard Changes</button>
+    <button type="button" class="btn btn-go btn-small" data-unsaved="save">Save Details</button>
+  </div>
+</div>
+{# The mail preview: a large dialog over the queue, filled each time it opens. #}
+<div class="mp-backdrop" id="mail-modal-backdrop" onclick="mailPreviewClose()" hidden></div>
+<div class="mp-modal" id="mail-modal" role="dialog" aria-modal="true" aria-labelledby="mail-modal-title" hidden>
+  <div id="mail-modal-body"></div>
+</div>
+<div class="fc-backdrop" id="freight-backdrop" onclick="freightClose()" hidden></div>
+<aside class="fc-drawer" id="freight-drawer" role="dialog" aria-modal="true"
+       aria-label="Freight calculator" aria-hidden="true">
+  <div id="freight-drawer-body"></div>
+</aside>
+<script>
+  /* The banner's jumps: to one missing box (a chip), or to all of them
+     (Highlight Missing Fields) — the first gets the cursor, each glows. */
+  function highlightMissing(field) {
+    var pane = document.getElementById('detail-pane');
+    if (!pane) return;
+    var needTo = pane.querySelector('.need-to');
+    var sel = field
+      ? (field === 'to' ? '.recip-row[data-field="to"]' : '[data-missing="' + field + '"]')
+      : '[data-missing]' + (needTo ? ', .recip-row[data-field="to"]' : '');
+    var hits = Array.prototype.slice.call(pane.querySelectorAll(sel));
+    if (!hits.length) { if (field === 'freight') freightOpen(); return; }
+    hits.forEach(function (el) {
+      var form = el.closest('.editgrid[hidden]');
+      if (form) {
+        form.hidden = false;
+        var toggle = pane.querySelector('[aria-controls="' + form.id + '"]');
+        if (toggle) toggle.setAttribute('aria-expanded', 'true');
+      }
+      el.classList.remove('miss-pulse');
+      void el.offsetWidth;            // restart the glow on a second click
+      el.classList.add('miss-pulse');
+      setTimeout(function () { el.classList.remove('miss-pulse'); }, 2400);
+    });
+    var first = hits[0];
+    first.scrollIntoView({behavior: 'smooth', block: 'center'});
+    var box = first.matches('input, select, textarea') ? first
+      : first.querySelector('input:not([type=hidden]):not([disabled]), select, textarea');
+    if (box && !box.readOnly) box.focus({preventScroll: true});
+    else if (field === 'freight') freightOpen();
+  }
+
+  function freightOpen() {
+    var pane = document.getElementById('detail-pane');
+    var id = pane && pane.dataset.dispatchId ? pane.dataset.dispatchId : '';
+    htmx.ajax('GET', '{{ url_for("freight_drawer") }}' + (id ? '?dispatch_id=' + id : ''),
+              {target: '#freight-drawer-body', swap: 'innerHTML'}).then(function () {
+      document.getElementById('freight-backdrop').hidden = false;
+      var drawer = document.getElementById('freight-drawer');
+      drawer.classList.add('open');
+      drawer.setAttribute('aria-hidden', 'false');
+      var first = drawer.querySelector('input[name=weight]');
+      if (first) first.focus();
+    });
+  }
+  function freightClose() {
+    var drawer = document.getElementById('freight-drawer');
+    drawer.classList.remove('open');
+    drawer.setAttribute('aria-hidden', 'true');
+    document.getElementById('freight-backdrop').hidden = true;
+  }
+  document.addEventListener('keydown', function (e) {
+    // The mail preview, if open, closes first.
+    if (e.key === 'Escape' && mailPreviewIsOpen()) { mailPreviewClose(); return; }
+    // Escape closes the city list first, if it is open, and the drawer after.
+    if (e.key === 'Escape' && cityOpen()) { cityToggle(false); return; }
+    if (e.key === 'Escape' && document.getElementById('freight-drawer').classList.contains('open')) freightClose();
+  });
+  // Choosing a city, or road/air, fills the rate from the list of cities. The
+  // rate can still be typed over afterwards, for a city the list does not have.
+  function freightRate() {
+    var form = document.getElementById('freight-form');
+    var city = cityFind(form.elements.city.value);
+    if (city) form.elements.rate.value = city[cityMode()] || '';
+    htmx.trigger(form, 'change');
+  }
+  function freightMode(radio) {
+    radio.closest('fieldset').querySelectorAll('label').forEach(function (l) {
+      l.classList.toggle('on', l.contains(radio));
+    });
+    cityShow(cityFind(document.getElementById('freight-form').elements.city.value));
+    freightRate();
+  }
+
+  // --- the destination city: a search box over the office's list ------------
+  var cityActive = 0;
+  function cityData() {
+    var el = document.getElementById('city-data');
+    try { return el ? JSON.parse(el.textContent) : []; } catch (e) { return []; }
+  }
+  function cityCourier() {
+    var r = document.querySelector('#freight-form input[name=courier]:checked');
+    return r ? r.value : 'SM Express';
+  }
+  function cityMode() {
+    var r = document.querySelector('#freight-form input[name=mode]:checked');
+    return r ? r.value : 'road';
+  }
+  function citySquash(t) { return (t || '').toLowerCase().replace(/[^a-z]/g, ''); }
+  function cityFind(name) {
+    if (!name) return null;
+    var courier = cityCourier();
+    return cityData().find(function (c) { return c.name === name && c.courier === courier; }) || null;
+  }
+  function cityEl(tag, cls, text) {
+    var el = document.createElement(tag);
+    if (cls) el.className = cls;
+    if (text != null) el.textContent = text;
+    return el;
+  }
+  // The closed box: the chosen city and its state, or the prompt.
+  function cityShow(city) {
+    var box = document.getElementById('city-box-text');
+    if (!box) return;
+    box.textContent = '';
+    box.classList.toggle('is-empty', !city);
+    if (!city) { box.textContent = 'Choose a city — or type the rate below'; return; }
+    box.appendChild(cityEl('b', '', city.label));
+    if (city.state) box.appendChild(cityEl('span', 'cb-sub', city.state));
+  }
+  function cityOpen() { var p = document.getElementById('city-pop'); return p && !p.hidden; }
+  function cityToggle(force) {
+    var pop = document.getElementById('city-pop');
+    var box = document.getElementById('city-box');
+    if (!pop) return;
+    var open = force === undefined ? pop.hidden : force;
+    pop.hidden = !open;
+    box.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) {
+      var search = document.getElementById('city-search');
+      search.value = '';
+      cityRender(true);
+      search.focus();
+    }
+  }
+  // The list, filtered by what is typed: name, state, or another spelling.
+  function cityRender(fromOpen) {
+    var list = document.getElementById('city-list');
+    var q = citySquash(document.getElementById('city-search').value);
+    var courier = cityCourier(), mode = cityMode(), other = mode === 'road' ? 'air' : 'road';
+    var current = document.getElementById('freight-form').elements.city.value;
+    var rows = cityData().filter(function (c) {
+      if (c.courier !== courier) return false;
+      if (!q) return true;
+      return citySquash(c.name).indexOf(q) >= 0 || citySquash(c.state).indexOf(q) >= 0
+        || (c.aliases || '').split(',').some(function (a) { return a && citySquash(a).indexOf(q) >= 0; });
+    });
+    list.textContent = '';
+    var none = cityEl('li', 'cb-opt cb-none', 'No city — type the rate');
+    none.dataset.name = '';
+    list.appendChild(none);
+    rows.forEach(function (c) {
+      var li = cityEl('li', 'cb-opt');
+      li.dataset.name = c.name;
+      var left = cityEl('span', 'cb-left');
+      left.appendChild(cityEl('span', 'cb-name', c.label));
+      if (c.state) left.appendChild(cityEl('span', 'cb-state', c.state));
+      var right = cityEl('span', 'cb-right');
+      right.appendChild(cityEl('span', 'cb-mode', mode === 'road' ? 'Road' : 'Air'));
+      right.appendChild(c[mode] ? cityEl('span', 'cb-rate', '₹' + c[mode] + ' / kg')
+                                : cityEl('span', 'cb-rate is-none', 'no ' + mode + ' rate'));
+      if (c[other]) right.appendChild(cityEl('span', 'cb-other', other + ' ₹' + c[other]));
+      li.appendChild(left);
+      li.appendChild(right);
+      list.appendChild(li);
+    });
+    if (!rows.length) {
+      list.appendChild(cityEl('li', 'cb-empty', q ? 'No city matches — type the rate, or add the city in Settings.'
+                                                  : 'No cities for ' + courier + ' yet — add them in Settings.'));
+    }
+    var opts = list.querySelectorAll('.cb-opt');
+    opts.forEach(function (li, i) {
+      li.id = 'city-opt-' + i;
+      li.setAttribute('role', 'option');
+      li.setAttribute('aria-selected', li.dataset.name === current ? 'true' : 'false');
+      li.addEventListener('mousedown', function (e) { e.preventDefault(); cityPick(li.dataset.name); });
+      li.addEventListener('mousemove', function () { cityHighlight(i); });
+    });
+    // Opening puts the highlight on the city already chosen; typing, on the
+    // first match rather than on "No city".
+    var start = 0;
+    if (fromOpen === true) {
+      opts.forEach(function (li, i) { if (li.dataset.name && li.dataset.name === current) start = i; });
+    } else if (q && opts.length > 1) {
+      start = 1;
+    }
+    cityHighlight(start, true);
+  }
+  function cityHighlight(i, scroll) {
+    var opts = document.querySelectorAll('#city-list .cb-opt');
+    if (!opts.length) return;
+    cityActive = Math.max(0, Math.min(i, opts.length - 1));
+    opts.forEach(function (li, j) { li.classList.toggle('on', j === cityActive); });
+    document.getElementById('city-search').setAttribute('aria-activedescendant', opts[cityActive].id);
+    if (scroll) opts[cityActive].scrollIntoView({block: 'nearest'});
+  }
+  function cityKey(e) {
+    if (e.key === 'ArrowDown') { e.preventDefault(); cityHighlight(cityActive + 1, true); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); cityHighlight(cityActive - 1, true); }
+    else if (e.key === 'Enter') {
+      e.preventDefault();
+      var opt = document.querySelectorAll('#city-list .cb-opt')[cityActive];
+      if (opt) cityPick(opt.dataset.name);
+    } else if (e.key === 'Escape') {
+      e.preventDefault(); e.stopPropagation();
+      cityToggle(false); document.getElementById('city-box').focus();
+    } else if (e.key === 'Tab') { cityToggle(false); }
+  }
+  function cityPick(name) {
+    var form = document.getElementById('freight-form');
+    form.elements.city.value = name || '';
+    cityShow(cityFind(name));
+    cityToggle(false);
+    document.getElementById('city-box').focus();
+    freightRate();
+  }
+  // A click anywhere else closes the list.
+  document.addEventListener('mousedown', function (e) {
+    var combo = document.getElementById('city-combo');
+    if (cityOpen() && combo && !combo.contains(e.target)) cityToggle(false);
+  });
+
+  // --- the mail preview ------------------------------------------------------
+  var mailPreviewOpener = null;
+  function mailPreviewIsOpen() { var m = document.getElementById('mail-modal'); return m && !m.hidden; }
+  function mailPreviewOpen(url, opener) {
+    mailPreviewOpener = opener || null;
+    htmx.ajax('GET', url, {target: '#mail-modal-body', swap: 'innerHTML'}).then(function () {
+      document.getElementById('mail-modal-backdrop').hidden = false;
+      var modal = document.getElementById('mail-modal');
+      modal.hidden = false;
+      document.body.classList.add('mp-open');
+      var close = modal.querySelector('.mp-close');
+      if (close) close.focus();
+    });
+  }
+  function mailPreviewClose() {
+    document.getElementById('mail-modal').hidden = true;
+    document.getElementById('mail-modal-backdrop').hidden = true;
+    document.body.classList.remove('mp-open');
+    if (mailPreviewOpener) mailPreviewOpener.focus();
+  }
+  // Tab stays inside the dialog while it is open.
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Tab' || !mailPreviewIsOpen()) return;
+    var f = document.getElementById('mail-modal').querySelectorAll('button:not([disabled]), a[href], input:not([type=hidden])');
+    if (!f.length) return;
+    var first = f[0], last = f[f.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  });
+
+  // Applied: close, and show which row changed.
+  function freightApplied() {
+    freightClose();
+    setTimeout(function () {
+      var row = document.querySelector('.mailtable-edit tr[data-key="freight"]');
+      if (!row) return;
+      row.scrollIntoView({block: 'center', behavior: 'smooth'});
+      row.classList.add('fc-flash');
+      setTimeout(function () { row.classList.remove('fc-flash'); }, 2200);
+    }, 150);
+  }
+
+  // On this page a message floats over the corner instead of sitting above the
+  // panels: in the flow it pushed both panels down when it appeared and back up
+  // when it went. Confirmations leave on their own; an error stays until closed.
+  document.querySelectorAll('.flashes li').forEach(function (li) {
+    li.title = 'Click to close';
+    li.addEventListener('click', function () { li.remove(); });
+    if (!li.classList.contains('error')) {
+      setTimeout(function () { li.classList.add('leaving'); }, 6000);
+      setTimeout(function () { li.remove(); }, 6600);
+    }
+  });
+
+  function selectItem(el) {
+    document.querySelectorAll('.ditem.on').forEach(e => e.classList.remove('on'));
+    el.classList.add('on');
+  }
+</script>
+<script>
+/* The search behind its icon, and the name's letter replayed on hover. */
+(function () {
+  var form = document.getElementById("qsearch");
+  if (!form) return;
+  var input = form.querySelector("input[name=q]");
+  var icon = form.querySelector(".qs-icon");
+  var close = form.querySelector(".qs-close");
+  var active = input.value.trim() !== "";          // a search is in force on this page
+
+  function setOpen(open) {
+    form.classList.toggle("open", open);
+    icon.setAttribute("aria-expanded", open ? "true" : "false");
+    input.tabIndex = open ? 0 : -1;
+    close.tabIndex = open ? 0 : -1;
+  }
+  window.qsearchOpen = function () {
+    if (form.classList.contains("open") && input.value.trim()) { form.requestSubmit(); return; }
+    setOpen(true);
+    setTimeout(function () { input.focus(); input.select(); }, 60);
+  };
+  window.qsearchClose = function () {
+    if (active) {                                   // closing clears the search
+      input.value = "";
+      form.requestSubmit();
+      return;
+    }
+    input.value = "";
+    setOpen(false);
+    icon.focus();
+  };
+  input.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") { e.preventDefault(); qsearchClose(); }
+  });
+  input.addEventListener("blur", function () {
+    setTimeout(function () {
+      if (!active && !input.value.trim() && !form.contains(document.activeElement)) setOpen(false);
+    }, 120);
+  });
+  form.addEventListener("submit", function (e) {
+    if (!input.value.trim() && !active) { e.preventDefault(); }
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
+    var t = e.target, tag = (t.tagName || "").toLowerCase();
+    if (tag === "input" || tag === "textarea" || tag === "select" || t.isContentEditable) return;
+    e.preventDefault();
+    qsearchOpen();
+  });
+})();
+function brandReplay(el) {
+  if (el.classList.contains("play")) return;
+  el.classList.remove("intro");
+  void el.offsetWidth;                              // restart the animation
+  el.classList.add("play");
+  setTimeout(function () { el.classList.remove("play"); }, 1300);
+}
+</script>
+<script src="{{ asset('js/queue.js') }}"></script>
+{% endblock %}
+
+{% block footerbar %}
+{# The ticks on the list cards join this form by form="send-form", so a card
+   can be redrawn by htmx without its tick losing its place. "Open in Outlook"
+   at the foot reads them from here. #}
+<form id="send-form" hidden></form>
+{% if rows %}{% include "_footer.html" %}{% endif %}
+{% endblock %}
